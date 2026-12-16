@@ -360,12 +360,82 @@ function pushCloud() {
     .catch(() => {})
     .finally(() => { cloudBusy = false; if (cloudDirty) pushCloud(); });
 }
-function save() { state.updatedAt = Date.now(); localOk = saveLocal(); pushCloud(); syncNote(); }
+function save() { state.updatedAt = Date.now(); localOk = saveLocal(); pushCloud(); queueRemote(); syncNote(); }
 function syncNote() {
   const el = $('#sync');
   el.hidden = false;
-  el.textContent = cloud ? 'Progress saved to your account' : localOk ? 'Progress saved in this browser' : 'Progress is not being saved';
+  el.textContent = cloud ? 'Progress saved to your account'
+    : who ? (remoteStatus === 'ok' ? 'Synced as ' + who : remoteStatus === 'error' ? 'Sync is offline · saved in this browser' : 'Syncing as ' + who)
+    : localOk ? 'Progress saved in this browser' : 'Progress is not being saved';
 }
+
+/* Sync by name, for copies of the game that run outside Claude. There is no password: the name is the key,
+   and capitals do not matter. Progress is kept at textdb.dev, a free public text store, and merged with this
+   browser's own copy, so neither side can lose what the other has. */
+const NAME_KEY = 'milepost-wa-name', STORE = 'https://textdb.dev/api/data/milepost-wa-';
+const inClaude = !!(window.claude && window.claude.use);
+let who = null, remoteBusy = false, remoteAgain = false, remoteTimer = 0, remoteStatus = 'idle', remoteUnsent = false;
+const cleanName = t => String(t || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24);
+function loadName() { try { who = cleanName(localStorage.getItem(NAME_KEY)) || null; } catch { who = null; } }
+function setName(name) {
+  who = name || null;
+  remoteStatus = 'idle';
+  try { if (who) localStorage.setItem(NAME_KEY, who); else localStorage.removeItem(NAME_KEY); } catch { /* the name lasts for this visit only */ }
+}
+const remoteSend = (name, body, keepalive) => fetch(STORE + name, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body, keepalive });
+// Fetch what is stored under the name, merge it with this browser's copy, and send back anything new.
+async function remoteSync() {
+  if (!who) return;
+  if (remoteBusy) { remoteAgain = true; return; }
+  remoteBusy = true; remoteAgain = false;
+  clearTimeout(remoteTimer);
+  const name = who;
+  try {
+    const res = await fetch(STORE + name, { cache: 'no-store' });
+    if (!res.ok) throw new Error('read');
+    let remote = null;
+    try { remote = clean(JSON.parse(await res.text())); } catch { remote = null; }
+    if (name === who) {
+      const before = JSON.stringify(state);
+      state = merge(state, remote) || state;
+      normalize();
+      const now = JSON.stringify(state);
+      if (now !== before) { saveLocal(); headerStats(); if (screen === 'home') renderHome(); }
+      if (state.updatedAt && now !== JSON.stringify(remote)) {
+        const put = await remoteSend(name, now, false);
+        if (!put.ok) throw new Error('write');
+      }
+      remoteUnsent = JSON.stringify(state) !== now;
+      remoteStatus = 'ok';
+    }
+  } catch { if (name === who) remoteStatus = 'error'; }
+  remoteBusy = false;
+  syncNote();
+  if (screen === 'home' && $('#syncState')) $('#syncState').textContent = syncLine();
+  if (remoteAgain || remoteUnsent) queueRemote();
+}
+// Wait for a pause before syncing, and wait longer in the middle of a session.
+function queueRemote() {
+  if (!who) return;
+  remoteUnsent = true;
+  clearTimeout(remoteTimer);
+  remoteTimer = setTimeout(remoteSync, screen === 'play' ? 20000 : 1200);
+}
+// Called when a session or test ends, or the player goes back to the map: send what is waiting without the long pause.
+function flushRemote() {
+  if (!who || !remoteUnsent) return;
+  clearTimeout(remoteTimer);
+  remoteTimer = setTimeout(remoteSync, 600);
+}
+const syncLine = () => (remoteStatus === 'error' ? 'The sync service can’t be reached right now. Progress is staying in this browser and will sync when it can.'
+  : 'Enter the same name on another device to pick up where you left off.');
+document.addEventListener('visibilitychange', () => {
+  if (!who) return;
+  if (document.visibilityState === 'visible') { remoteSync(); return; }
+  if (!remoteUnsent) return;
+  const body = JSON.stringify(state);
+  remoteSend(who, body, body.length < 60000).then(r => { if (r.ok && JSON.stringify(state) === body) remoteUnsent = false; }).catch(() => {});
+});
 async function initCloud() {
   try {
     if (!window.claude || !window.claude.use) return;
@@ -1057,6 +1127,7 @@ async function runBoss(free) {
   }
   if (!state.days.includes(today())) state.days.push(today());
   save();
+  flushRemote();
   feedback.append(
     h('span', { class: 'verdict g' + (pass ? 2 : 1), text: pass ? 'Passed' : 'Keep going' }),
     h('p', { text: free ? (pass ? 'A different set of places comes up each time you take this.' : 'The ones you missed go back into your sessions.')
@@ -1220,9 +1291,31 @@ function renderHome() {
         h('span', { class: 'st', text: st === 'done' ? 'cleared' : st === 'now' ? 'here' : 'locked' }));
     }))));
 
+  if (!inClaude) {
+    const box = h('div', { class: 'group' }, h('h3', { text: 'Play on more than one device' }));
+    if (who) {
+      box.append(h('p', { class: 'sub' }, 'Syncing as ', h('b', { text: who }), '. ', h('span', { id: 'syncState', text: syncLine() })),
+        h('div', {}, h('button', { class: 'linkbtn', type: 'button', text: 'Stop syncing on this device', onclick: () => { setName(null); renderHome(); } })));
+    } else {
+      const input = h('input', { class: 'field', id: 'syncName', type: 'text', maxlength: 24, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', placeholder: 'your name' });
+      const msg = h('p', { class: 'sub', hidden: true, role: 'alert' });
+      const go = ev => {
+        ev.preventDefault();
+        const name = cleanName(input.value);
+        if (name.length < 2) { msg.textContent = 'Use at least two letters or numbers.'; msg.hidden = false; return; }
+        setName(name);
+        renderHome();
+        remoteSync();
+      };
+      box.append(h('p', { class: 'sub', text: 'Pick a name and enter it on each device, and your progress follows you. There is no password, so anyone who enters the same name shares that progress. Capitals don’t matter.' }),
+        h('form', { class: 'namerow', onsubmit: go }, h('label', { class: 'sr', for: 'syncName', text: 'Name' }), input, h('button', { class: 'btn', type: 'submit', text: 'Sync' })),
+        msg, h('p', { class: 'sub', style: 'font-size:12px', text: 'Progress is stored with textdb.dev, a free public data service.' }));
+    }
+    kids.push(box);
+  }
   const resetBox = h('div', { class: 'group' });
   const resetLink = h('button', { class: 'linkbtn', type: 'button', text: 'Reset all progress', onclick: () => {
-    resetBox.replaceChildren(h('div', { class: 'confirm' }, h('p', { text: 'Erase everything you have learned here and start from fog? This cannot be undone.' }),
+    resetBox.replaceChildren(h('div', { class: 'confirm' }, h('p', { text: who ? 'Erase everything you have learned and start from fog? This also clears it on every device syncing as ' + who + '. This cannot be undone.' : 'Erase everything you have learned here and start from fog? This cannot be undone.' }),
       h('div', { class: 'row' },
         h('button', { class: 'btn danger', type: 'button', text: 'Erase my progress', onclick: () => { state = blank(); state.resetAt = Date.now(); save(); renderHome(); } }),
         h('button', { class: 'btn', type: 'button', text: 'Keep it', onclick: () => resetBox.replaceChildren(resetLink) }))));
@@ -1236,10 +1329,12 @@ function renderHome() {
   if (stage === 'map') showKnown();
   stageMode(stage);
   syncNote();
+  flushRemote();
 }
 
 function renderSummary(sess, bossJustOpened) {
   screen = 'summary';
+  flushRemote();
   headerStats();
   const scored = sess.results.filter(r => r.res.grade != null);
   const hits = scored.filter(r => r.res.grade === 2).length;
@@ -1353,6 +1448,7 @@ async function start() {
   for (const id in P) if (P[id].at) G[id] = P[id].river ? nearestOn(feature(id).xy, P[id].at).pt : P[id].at;
   state = loadLocal() || blank();
   normalize();
+  if (!inClaude) loadName();
   map = createMap($('#map'));
   $('#tabFog').addEventListener('click', () => { stage = 'fog'; stageMode('fog'); });
   $('#tabKnown').addEventListener('click', () => { stage = 'map'; showKnown(); stageMode('map'); });
@@ -1362,6 +1458,7 @@ async function start() {
     show: (v, fn) => { stageMode('map'); map.show(VIEWS[v], fn); } };
   renderHome();
   initCloud();
+  remoteSync();
 }
 start();
 })();
