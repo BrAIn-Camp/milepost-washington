@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Milepost Washington</title>
+<meta name="robots" content="noindex">
+<meta name="claude:search" content="A map-learning game for Washington state, starting from the Seattle area and working outward through ten chapters. You drop pins and see each city's limits, pick compass directions, name highways, match ferries to their landings and put road-trip stops in order, with spaced review and a fog-covered state map that clears as chapters are finished. It looks like a survey map with green highway-sign buttons. Also called a geography quiz or map trainer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@1,500&family=Overpass:wght@500;700;800;900&family=Overpass+Mono:wght@500&family=Public+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <div class="brand">
+    <span class="brand-post" aria-hidden="true"><i>MILE</i><b id="brandNum">0</b></span>
+    <span class="brand-name">Milepost <em>Washington</em></span>
+  </div>
+  <div class="bar-right">
+    <span class="streak" id="streak" hidden></span>
+    <span class="sync" id="sync" hidden></span>
+    <claude-share></claude-share>
+  </div>
+</header>
+<main class="app">
+  <section class="stage" id="stage" aria-label="Map">
+    <div class="layer" id="map"></div>
+    <div class="layer" id="fog" hidden></div>
+    <div class="tabs" id="tabs" hidden>
+      <button type="button" id="tabFog" class="tab is-on">Washington</button>
+      <button type="button" id="tabKnown" class="tab">What you know</button>
+    </div>
+    <div class="nudge" id="nudge" hidden></div>
+  </section>
+  <aside class="panel" id="panel" aria-live="polite"></aside>
+</main>
+<script src="content.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
