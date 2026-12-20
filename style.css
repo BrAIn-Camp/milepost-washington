@@ -59,6 +59,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .brand-post i { font-style: normal; font-size: 7px; font-weight: 700; letter-spacing: .08em; }
 .brand-post b { font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.brand-post b.wide { font-size: 13px; letter-spacing: -.02em; }
 .brand-name { font: 800 20px/1 var(--f-display); letter-spacing: .01em; text-transform: uppercase; }
 .brand-name em { font-style: normal; font-weight: 500; color: var(--ink-2); }
 .bar-right { display: flex; align-items: center; gap: 14px; font-size: 14px; color: var(--ink-2); }
@@ -292,3 +293,37 @@ p { margin: 0; max-width: 62ch; }
 .results .rrow i.g2 { background: var(--good); }
 .results .rrow i.g1 { background: var(--close); }
 .results .rrow span:last-child { font: 500 12px var(--f-mono); color: var(--ink-2); }
+
+/* ---------- my places, streak, reminder ---------- */
+.dot.mine, .tri.hike { cursor: default; }
+.hook.mine { border-left-style: dotted; }
+.chip.pick { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink-2); font-size: 15px; padding: 7px 11px; }
+.chip.pick:hover { background: #1c2a2e12; }
+.chip.pick.is-on { background: var(--survey); color: #fff; box-shadow: inset 0 0 0 1.5px var(--survey), inset 0 0 0 3px #ffffffd9; }
+.chips.days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.chip.day { padding: 8px 0; text-align: center; font-size: 14px; }
+.row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+.plist { display: grid; gap: 2px; }
+.prow { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); font-size: 15px; }
+.prow .nm { text-align: left; color: var(--ink); text-decoration: none; font-size: 15px; overflow-wrap: anywhere; }
+.prow .nm:hover { text-decoration: underline; }
+.prow .kind { font: 500 12px var(--f-mono); color: var(--ink-2); }
+.pmark { display: block; width: 10px; height: 10px; background: var(--survey); }
+.pmark.dot { border-radius: 50%; }
+.pmark.tri { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; max-width: 320px; }
+.wk { display: grid; justify-items: center; gap: 4px; font: 500 12px var(--f-mono); color: var(--ink-2); }
+.wk i { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--line); background: #fff; }
+.wk.on i { background: var(--good); border-color: var(--good); }
+.wk.open i { border: 2px dashed var(--survey); }
+.wk.open span { color: var(--survey); font-weight: 700; }
+.streak.is-open b { color: var(--survey); }
+.streakline { font-size: 18px; }
+.streakline b { font: 800 20px var(--f-display); color: var(--good); }
+.check { display: flex; gap: 10px; align-items: center; font-size: 15px; cursor: pointer; }
+.check input { width: 20px; height: 20px; accent-color: var(--sign); flex: none; margin: 0; }
+.frow { display: flex; gap: 12px; align-items: center; }
+.fcol { display: grid; gap: 6px; }
+.frow label, .fcol label, .flabel { font-size: 14px; color: var(--ink-2); }
+.field.narrow { flex: none; width: 140px; }
+@media (max-width: 520px) { .sync { display: none; } .brand-name { font-size: 17px; } .bar { padding: 8px 12px; } }

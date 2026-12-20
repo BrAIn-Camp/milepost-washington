@@ -31,11 +31,11 @@ const fmt = mi => (mi < 10 ? mi.toFixed(1) : String(Math.round(mi)));
 const today = () => Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000) / 86400000);
 
 /* ================= content (filled in at start) ================= */
-let VIEWS, P, MYPINS, ROADS, MINOR, WATER_Z, IDEAS, LINKS, TRIPS, FACTS, MCS, CHAPTERS;
-let HIKES = [], RKEYS = [], VORDER = [], METRO = [];
+let VIEWS, P, SPOTS, SAMPLE, ROADS, MINOR, WATER_Z, IDEAS, LINKS, TRIPS, FACTS, MCS, CHAPTERS;
+let RKEYS = [], VORDER = [], METRO = [];
 const placeCh = {}, roadCh = {};
 const TYPE_LABEL = { pin: 'Pin drop', name: 'Name that dot', side: 'Which side?', band: 'Between the bridges', dir: 'Compass',
-  near: 'Closer or farther', roadname: 'Name that road', roadpick: 'Find the road', link: 'Which road?', trip: 'Road trip',
+  near: 'Closer or farther', roadname: 'Name that road', roadpick: 'Find the road', link: 'Which road?', myroad: 'Which road?', trip: 'Road trip',
   fact: 'True or false', idea: 'The big picture', meetroad: 'New road', mc: 'Which one?' };
 const SIDE = { w: ['Seattle side', 'west of the lake'], e: ['Eastside', 'east of the lake'], n: ['North tip', 'top of the lake'], s: ['South tip', 'bottom of the lake'] };
 const BAND = { north: 'North of 520', mid: 'Between the bridges', south: 'South of I-90' };
@@ -110,6 +110,7 @@ function viewFor(ids, margin = 0.012, pool = VORDER) {
 }
 // The map a place is normally asked on: the smallest metro map for chapters 1 and 2, the chapter's own map after that.
 function homeView(id) {
+  if (P[id].my) return viewFor([id], 0.04);
   const ci = placeCh[id];
   if (ci >= 2) return VIEWS[CHAPTERS[ci].view];
   return viewFor([id], 0.012, ci == null ? VORDER : METRO);
@@ -240,12 +241,13 @@ function createMap(host) {
         return;
       }
       if (p.kind === 'water') { if (!o.noLabel) D.water(pt, p.name); return; }
-      const mine = p.kind === 'home' && !cls ? 'mine' : cls;
+      const mine = (p.kind === 'home' || p.my) && !cls ? 'mine' : cls;
       D.shape(id, mine);
-      if (p.kind === 'peak' || p.kind === 'hike') D.tri(pt, p.kind === 'hike' ? 'hike' : mine);
+      if (p.kind === 'peak' || p.kind === 'hike') D.tri(pt, cls || (p.kind === 'hike' ? 'hike' : mine));
       else if (p.kind === 'mark' || p.kind === 'pass') D.dia(pt, mine);
       else D.dot(pt, mine);
-      if (!o.noLabel) D.label(pt, p.map || p.name, p.lab || 'r', mine);
+      // The player's own places can be anywhere, so their label goes on whichever side has room.
+      if (!o.noLabel) D.label(pt, p.map || p.name, p.my ? (proj(pt)[0] > vis.x0 + vis.w * 0.66 ? 'l' : 'r') : p.lab || 'r', mine);
     },
     guess(pt) {
       const [x, y] = proj(pt), k = 5 * u;
@@ -360,13 +362,13 @@ function pushCloud() {
     .catch(() => {})
     .finally(() => { cloudBusy = false; if (cloudDirty) pushCloud(); });
 }
-function save() { state.updatedAt = Date.now(); localOk = saveLocal(); pushCloud(); queueRemote(); syncNote(); }
+function save() { state.updatedAt = Date.now(); localOk = saveLocal(); saveMy(); pushCloud(); queueRemote(); syncNote(); pushReminder(); }
 function syncNote() {
   const el = $('#sync');
   el.hidden = false;
   el.textContent = cloud ? 'Progress saved to your account'
     : who ? (remoteStatus === 'ok' ? 'Synced as ' + who : remoteStatus === 'error' ? 'Sync is offline · saved in this browser' : 'Syncing as ' + who)
-    : localOk ? 'Progress saved in this browser' : 'Progress is not being saved';
+    : localOk ? (NATIVE ? 'Progress saved on this device' : 'Progress saved in this browser') : 'Progress is not being saved';
 }
 
 /* Sync by name, for copies of the game that run outside Claude. There is no password: the name is the key,
@@ -460,17 +462,204 @@ async function initCloud() {
   } catch { /* stay local */ }
 }
 
+/* ================= my places ================= */
+/* The player's own places: a home, places lived, hikes, places been. They are drawn in purple, mentioned in
+   feedback, and turned into questions of their own. They stay in this browser, apart from the progress
+   that syncs, and so does progress on the questions made from them. */
+const MY_KEY = 'milepost-wa-my';
+const MY_KINDS = { home: 'Home', lived: 'Lived here', hike: 'Hike', been: 'Been here' };
+const blankMy = () => ({ v: 1, places: [], cards: {}, intro: [] });
+let my = blankMy(), MYIDS = [];
+const okPlace = p => !!p && typeof p.id === 'string' && !!MY_KINDS[p.kind] && typeof p.name === 'string' && !!p.name.trim()
+  && Array.isArray(p.pt) && p.pt.length === 2 && p.pt.every(Number.isFinite);
+// Returns false when nothing has ever been saved.
+function loadMy() {
+  try {
+    const raw = localStorage.getItem(MY_KEY);
+    if (raw == null) return false;
+    const x = JSON.parse(raw);
+    if (x && x.v === 1) my = { ...blankMy(), places: (x.places || []).filter(okPlace), cards: { ...(x.cards || {}) }, intro: [...(x.intro || [])] };
+  } catch { /* start empty */ }
+  return true;
+}
+function saveMy() { try { localStorage.setItem(MY_KEY, JSON.stringify(my)); } catch { /* kept for this visit only */ } }
+const myHome = () => my.places.find(pl => pl.kind === 'home');
+// True when the player's home is the neighbourhood the game is built around, which then stands in for it.
+const homeHere = () => { const hp = myHome(); return !!hp && miles(hp.pt, G.ihl) <= 2; };
+const myMarks = () => my.places.filter(pl => !(pl.kind === 'home' && homeHere()));
+const round4 = pt => [Math.round(pt[0] * 1e4) / 1e4, Math.round(pt[1] * 1e4) / 1e4];
+// The first chapter whose map holds a point: the player's places join in once the game gets there.
+function regionOf(pt) {
+  const i = CHAPTERS.findIndex(c => inBox(pt, VIEWS[c.view].box, 0.01));
+  return i < 0 ? CHAPTERS.length - 1 : i;
+}
+const taughtPoints = () => Object.keys(placeCh).filter(id => !P[id].my && isPt(id) && id !== 'ihl');
+function myHook(id) {
+  const near = taughtPoints().map(a => [a, miles(G[a], G[id])]).sort((a, b) => a[1] - b[1])[0];
+  const where = near[1] < 1 ? `It is in ${P[near[0]].name}.` : `It is ${fmt(near[1])} mi ${dirName(bearing(G[near[0]], G[id]))} of ${nm(near[0])}.`;
+  return `${P[id].my === 'home' ? 'This is the home you added under My places.' : 'One of your own places.'} ${where}`;
+}
+// The highway that leads to one of the player's places, when one road is clearly the nearest.
+function myRoad(id) {
+  const c = metRoads().map(r => [r, milesToRoad(r, G[id])]).sort((a, b) => a[1] - b[1]);
+  if (!c.length || c[0][1] > 8) return null;
+  if (c[1] && c[1][1] < Math.max(2 * c[0][1], c[0][1] + 3)) return null;
+  return c[0][0];
+}
+// Road trips through the player's hikes and places been: three to five of them strung along one highway.
+function buildMyTrips() {
+  const by = {};
+  for (const id of MYIDS) {
+    if (P[id].my !== 'hike' && P[id].my !== 'been') continue;
+    const c = RKEYS.map(r => [r, milesToRoad(r, G[id])]).sort((a, b) => a[1] - b[1])[0];
+    if (c && c[1] <= 8) (by[c[0]] || (by[c[0]] = [])).push(id);
+  }
+  for (const r in by) {
+    const ids = by[r];
+    const span = f => Math.max(...ids.map(f)) - Math.min(...ids.map(f));
+    const ew = i => G[i][0] * COS * 69.05, ns = i => G[i][1] * 69.05;
+    const east = span(ew) >= span(ns), val = east ? ew : ns;
+    if (ids.length < 3 || Math.min(span(ew), span(ns)) > 0.6 * Math.max(span(ew), span(ns))) continue; // too few, or too diagonal to order fairly
+    ids.sort((a, b) => val(a) - val(b));
+    const stops = [];
+    for (const i of ids) if (!stops.length || val(i) - val(stops[stops.length - 1]) >= 2) stops.push(i);
+    while (stops.length > 5) { // drop the stop that sits closest to its neighbours
+      let k = 1;
+      for (let j = 1; j < stops.length - 1; j++) if (val(stops[j + 1]) - val(stops[j - 1]) < val(stops[k + 1]) - val(stops[k - 1])) k = j;
+      stops.splice(k, 1);
+    }
+    if (stops.length < 3) continue;
+    const what = stops.every(i => P[i].my === 'hike') ? 'These are hikes you have done' : 'These are places of yours';
+    TRIPS['my_' + r] = { my: true, road: r, stops, q: `${what}. Driving ${ROADS[r].name} ${east ? 'east' : 'north'}, in what order do you reach them?` };
+  }
+}
+// Rebuilds everything derived from the player's places. Call after any change to them.
+function applyMy() {
+  for (const id of MYIDS) { delete P[id]; delete G[id]; delete placeCh[id]; }
+  for (const k of Object.keys(TRIPS)) if (TRIPS[k].my) delete TRIPS[k];
+  MYIDS = [];
+  for (const pl of myMarks()) {
+    const id = 'my_' + pl.id;
+    G[id] = pl.pt;
+    P[id] = { my: pl.kind, name: pl.kind === 'home' ? 'Home' : pl.name, short: pl.kind === 'home' ? 'home' : pl.kind === 'hike' ? `your ${pl.name} hike` : null,
+      kind: pl.kind === 'hike' ? 'hike' : pl.kind === 'home' ? 'home' : 'mine', hidden: true, r: 1.5, lab: 'r', get hook() { return myHook(id); } };
+    placeCh[id] = regionOf(pl.pt);
+    MYIDS.push(id);
+  }
+  buildMyTrips();
+  const live = k => (k[0] === 'p' ? !!P[k.slice(2)] && P[k.slice(2)].my !== 'lived' : k[0] === 't' ? !!TRIPS[k.slice(2)] : false);
+  my.intro = my.intro.filter(live);
+  for (const k of Object.keys(my.cards)) if (!live(k)) delete my.cards[k];
+}
+// The questions made from the player's places: home at once, the rest as the game reaches their part of the state.
+function myUnits() {
+  const places = MYIDS.filter(id => P[id].my === 'home' || (P[id].my !== 'lived' && placeCh[id] <= state.ch))
+    .sort((a, b) => (P[b].my === 'home') - (P[a].my === 'home') || placeCh[a] - placeCh[b] || miles(G.sea, G[a]) - miles(G.sea, G[b])).map(id => 'p:' + id);
+  const trips = Object.keys(TRIPS).filter(k => TRIPS[k].my && has('r:' + TRIPS[k].road)).map(k => 't:' + k);
+  const home = places.filter(k => P[k.slice(2)].my === 'home');
+  return home.concat(trips, places.filter(k => !home.includes(k)));
+}
+// What the player's own places have to say about a place being taught.
+function myLines(id) {
+  if (!G[id] || !isPt(id) || P[id].my) return [];
+  const T = G[id], rad = Math.max(2.5, Math.min(10, 2.5 * homeView(id).tol)), out = [];
+  const near = my.places.filter(pl => pl.kind !== 'home').map(pl => [pl, miles(T, pl.pt)]).filter(x => x[1] <= rad).sort((a, b) => a[1] - b[1]).slice(0, 2);
+  for (const [pl, d] of near) {
+    const where = d < 1 ? 'here' : `${fmt(d)} mi ${dirName(bearing(T, pl.pt))} of here`;
+    out.push(pl.kind === 'hike' ? `Your ${pl.name} hike is ${d < 1 ? 'right here' : where}.`
+      : pl.kind === 'lived' ? `You have lived ${where} (${pl.name}).` : `You have been ${where}: ${pl.name}.`);
+  }
+  const hp = myHome();
+  if (hp && miles(hp.pt, T) >= 1) out.push(`From home it is ${fmt(miles(hp.pt, T))} mi ${dirName(bearing(hp.pt, T))}.`);
+  return out;
+}
+function addSample() {
+  for (const sp of SAMPLE.places) {
+    if (my.places.some(pl => pl.id === sp.id) || (sp.kind === 'home' && myHome())) continue;
+    const pt = sp.pt || G[sp.at];
+    if (pt) my.places.push({ id: sp.id, kind: sp.kind, name: sp.name, pt: round4(pt) });
+  }
+  saveMy();
+}
+const myCount = () => {
+  const n = k => my.places.filter(pl => pl.kind === k).length, parts = [];
+  if (n('home')) parts.push('home');
+  if (n('lived')) parts.push(n('lived') === 1 ? '1 place lived' : `${n('lived')} places lived`);
+  if (n('hike')) parts.push(n('hike') === 1 ? '1 hike' : `${n('hike')} hikes`);
+  if (n('been')) parts.push(n('been') === 1 ? '1 place been' : `${n('been')} places been`);
+  return cap(parts.join(', '));
+};
+
+/* ================= settings kept on this device: the daily reminder ================= */
+/* In the Android app the reminder is scheduled by the app itself, through window.MilepostNative:
+     setReminder(json)   store and schedule it (asks for notification permission the first time it is on)
+     notifyState()       'granted', 'denied' or 'ask'
+     testReminder(json)  show it now
+     setScreen(name)     which screen the game is on, so the back gesture can mean "back to the map"
+   The app calls window.milepostNativeChanged() when the permission answer comes back, and
+   window.milepostBack() when the player goes back from any screen but the home screen.
+   json: { on, hour, minute, days (0 = Sunday), title, text, skipPlayed, lastPlayed 'YYYY-MM-DD' or null,
+           streakText, streakUntil 'YYYY-MM-DD' or null }. streakText is added only up to streakUntil.
+   In a browser there is nothing to schedule with, so the reminder can only show while the page is open. */
+const NATIVE = window.MilepostNative || null;
+const PREF_KEY = 'milepost-wa-prefs', REMIND_TEXT = 'Time for today’s Milepost session.';
+const blankRemind = () => ({ on: false, time: '19:00', days: [0, 1, 2, 3, 4, 5, 6], text: '', skip: true, streak: true, fired: 0 });
+let prefs = { remind: blankRemind() };
+const bootAt = Date.now();
+function loadPrefs() {
+  try {
+    const x = JSON.parse(localStorage.getItem(PREF_KEY));
+    if (x && x.remind) prefs.remind = { ...blankRemind(), ...x.remind };
+  } catch { /* defaults */ }
+  const r = prefs.remind;
+  if (!/^\d\d:\d\d$/.test(r.time)) r.time = '19:00';
+  r.days = (Array.isArray(r.days) ? r.days : []).filter(d => d >= 0 && d <= 6);
+}
+function savePrefs() { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch { /* this visit only */ } }
+const canRemind = () => !!NATIVE || (!inClaude && 'Notification' in window);
+const dayString = n => new Date(n * 86400000).toISOString().slice(0, 10);
+function streakNote() {
+  const s = streakInfo();
+  return s.n ? (s.last ? `Play today to keep your ${s.n}-day streak.` : `Day ${s.n + 1} of your streak is waiting.`) : '';
+}
+function reminderPayload() {
+  const r = prefs.remind, [hour, minute] = r.time.split(':').map(Number), d = state.days, s = streakInfo();
+  return { on: r.on && r.days.length > 0, hour, minute, days: r.days, title: 'Milepost Washington', text: r.text.trim() || REMIND_TEXT, skipPlayed: r.skip,
+    lastPlayed: d.length ? dayString(d[d.length - 1]) : null,
+    streakText: r.streak && s.n ? `Day ${s.n + 1} of your streak is waiting.` : '', streakUntil: r.streak && s.n ? dayString(d[d.length - 1] + 2) : null };
+}
+function pushReminder() { if (NATIVE) { try { NATIVE.setReminder(JSON.stringify(reminderPayload())); } catch { /* an older app */ } } }
+const reminderBody = () => { const r = prefs.remind, extra = r.streak ? streakNote() : ''; return (r.text.trim() || REMIND_TEXT) + (extra ? ' ' + extra : ''); };
+function showReminder() {
+  try { new Notification('Milepost Washington', { body: reminderBody(), tag: 'milepost-daily' }); return true; } catch { return false; }
+}
+// Browser only: show today's reminder if its time passes while the page is open.
+function checkReminder() {
+  const r = prefs.remind;
+  if (NATIVE || !r.on || !('Notification' in window) || Notification.permission !== 'granted') return;
+  const now = new Date(), t = today(), [hh, mm] = r.time.split(':').map(Number);
+  const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm).getTime();
+  if (r.fired === t || !r.days.includes(now.getDay()) || now.getTime() < at || bootAt > at) return;
+  r.fired = t; savePrefs();
+  if (!(r.skip && state.days.includes(t))) showReminder();
+}
+
 /* ================= scheduling ================= */
 const IV = [0, 1, 2, 4, 8, 16, 30];
-const has = key => state.intro.includes(key);
-const card = key => state.cards[key];
+// Questions made from the player's own places keep their progress with those places, not with the progress that syncs.
+const isMy = key => key.slice(2, 5) === 'my_';
+const store = key => (isMy(key) ? my : state);
+const has = key => store(key).intro.includes(key);
+const card = key => store(key).cards[key];
+const cardKeys = () => Object.keys(state.cards).concat(Object.keys(my.cards));
 const introPlaces = () => state.intro.filter(k => k[0] === 'p').map(k => k.slice(2));
 const metRoads = () => RKEYS.filter(r => has('r:' + r));
 const knownRoads = () => RKEYS.filter(r => roadCh[r] <= state.ch);
 const isHeavy = key => 'pri'.includes(key[0]);
 function introduce(key) {
-  if (!has(key)) state.intro.push(key);
-  if (key[0] !== 'i' && !state.cards[key]) state.cards[key] = { box: 0, due: today(), t: {}, at: Date.now() };
+  const st = store(key);
+  if (!st.intro.includes(key)) st.intro.push(key);
+  if (key[0] !== 'i' && !st.cards[key]) st.cards[key] = { box: 0, due: today(), t: {}, at: Date.now() };
 }
 function applyGrade(key, type, grade, retry) {
   const c = card(key), now = today();
@@ -496,7 +685,16 @@ function typesFor(key) {
   if (kind === 't') return ['trip'];
   if (kind === 'f') return ['fact'];
   if (kind === 'm') return ['mc'];
-  const p = P[id], out = ['pin', 'name'];
+  const p = P[id];
+  if (p.my) {
+    const out = ['pin'];
+    if (MYIDS.filter(o => o !== id && P[o].kind === p.kind).length >= 3) out.push('name');
+    if (dirAnchors(id).length) out.push('dir');
+    if (nearPairs(id).length) out.push('near');
+    if (myRoad(id)) out.push('myroad');
+    return out;
+  }
+  const out = ['pin', 'name'];
   if (isPt(id)) {
     if (p.side && has('i:sides') && ('we'.includes(p.side) || has('i:ends'))) out.push('side');
     if (p.band && has('r:i90') && has('r:sr520')) out.push('band');
@@ -522,15 +720,17 @@ function anchorsFor(id, view, k) {
   for (const c of cands) { if (out.every(o => miles(G[o], G[c]) >= sep)) out.push(c); if (out.length >= k) break; }
   return out;
 }
+// The player's own home, once it has been met, is a reference point for places within a day's drive of it.
+const homeAnchor = id => { const a = MYIDS.find(i => P[i].my === 'home'); return a && a !== id && has('p:' + a) && miles(G[a], G[id]) <= 120 ? [a] : []; };
 function dirAnchors(id) {
   const ci = placeCh[id] ?? 0;
-  const pool = ci < 2 ? ANCHOR_PRI : ['sea', 'ihl', ...introPlaces().filter(a => P[a].big || placeCh[a] === ci)];
+  const pool = (ci < 2 ? ANCHOR_PRI : ['sea', 'ihl', ...introPlaces().filter(a => P[a].big || placeCh[a] === ci)]).concat(homeAnchor(id));
   const min = ci < 2 ? 3 : Math.max(3, 2 * homeView(id).tol);
   return [...new Set(pool)].filter(a => a !== id && has('p:' + a) && isPt(a) && miles(G[a], G[id]) >= min);
 }
 function nearPairs(id) {
   const ci = placeCh[id] ?? 0, out = [];
-  const anchors = ci < 2 ? ANCHOR_PRI.slice(0, 5) : ['sea', 'ihl', ...introPlaces().filter(a => P[a].big && placeCh[a] === ci)];
+  const anchors = (ci < 2 ? ANCHOR_PRI.slice(0, 5) : ['sea', 'ihl', ...introPlaces().filter(a => P[a].big && placeCh[a] === ci)]).concat(homeAnchor(id));
   const others = introPlaces().filter(o => o !== id && isPt(o) && (ci < 2 ? (placeCh[o] ?? 0) < 2 : placeCh[o] === ci || P[o].big));
   const min = ci < 2 ? 1.5 : 1.5 * homeView(id).tol;
   for (const a of anchors) {
@@ -578,17 +778,20 @@ function bossReady(c) {
   const pk = placeKeys(c);
   return pk.filter(k => card(k) && card(k).box >= 2).length >= pk.length * 0.7;
 }
-const dueKeys = () => Object.keys(state.cards).filter(k => card(k).due <= today());
+const dueKeys = () => cardKeys().filter(k => card(k).due <= today());
 function planNew() {
-  const c = curChapter();
-  if (state.passed[c.id]) return [];
-  const due = dueKeys().length;
-  let heavy = state.sessions === 0 ? 4 : due >= 9 ? 2 : 3, light = 3;
-  const out = [];
-  for (const u of pendingUnits(c)) {
-    if (isHeavy(u)) { if (!heavy) break; heavy--; } else { if (!light) break; light--; }
-    out.push(u);
+  const c = curChapter(), out = [];
+  if (!state.passed[c.id]) {
+    const due = dueKeys().length;
+    let heavy = state.sessions === 0 ? 4 : due >= 9 ? 2 : 3, light = 3;
+    for (const u of pendingUnits(c)) {
+      if (isHeavy(u)) { if (!heavy) break; heavy--; } else { if (!light) break; light--; }
+      out.push(u);
+    }
   }
+  // One of the player's own places per session, once the game has reached its part of the state.
+  const mine = myUnits().find(u => !has(u));
+  if (mine && state.sessions > 0) out.push(mine);
   return out;
 }
 function composeSession() {
@@ -598,7 +801,7 @@ function composeSession() {
   for (const u of news) newItems += u[0] === 'p' || u[0] === 'r' ? 3 : 1;
   let reviews = shuffle(due.slice(0, Math.max(3, Math.min(10, 15 - newItems))));
   if (newItems + reviews.length < 10) {
-    const extra = Object.keys(state.cards).filter(k => !reviews.includes(k) && !news.includes(k))
+    const extra = cardKeys().filter(k => !reviews.includes(k) && !news.includes(k))
       .sort((a, b) => card(a).box - card(b).box || card(a).due - card(b).due).slice(0, 10 - newItems - reviews.length);
     reviews = reviews.concat(shuffle(extra));
   }
@@ -621,14 +824,17 @@ function composeSession() {
   }
   return q.concat(shuffle(tail.concat(reviews.map(k => ({ kind: 'card', key: k })))));
 }
-function streak() {
-  const d = state.days;
-  if (!d.length || today() - d[d.length - 1] > 2) return 0;
-  let n = 1;
-  for (let i = d.length - 1; i > 0 && d[i] - d[i - 1] <= 2; i--) n++;
-  return n;
+// A day counts once a session or a test is finished. One missed day is forgiven; two in a row end the streak.
+// n: days in the current streak. best: the longest ever. played: today already counts. last: must play today to keep it.
+function streakInfo() {
+  const d = state.days, t = today();
+  let best = 0, run = 0;
+  for (let i = 0; i < d.length; i++) { run = i && d[i] - d[i - 1] <= 2 ? run + 1 : 1; best = Math.max(best, run); }
+  const gap = d.length ? t - d[d.length - 1] : 99;
+  return { n: gap <= 2 ? run : 0, best, played: gap === 0, last: gap === 2, ended: gap > 2 && d.length > 0 };
 }
-const knownCount = () => Object.values(state.cards).filter(c => c.box >= 2).length;
+const streak = () => streakInfo().n;
+const knownCount = () => cardKeys().filter(k => card(k).box >= 2).length;
 
 // How good a pin is. Cities count as hit anywhere inside their limits or inside the ring.
 function gradePin(id, guess, view) {
@@ -699,7 +905,7 @@ const QTYPES = {
     const view = wide ? VIEWS.state : homeView(q.id);
     const anchors = anchorsFor(q.id, view, !c || c.box <= 1 ? 3 : c.box <= 3 ? 2 : 1);
     const area = p.kind === 'water' || isLine(q.id);
-    els.title.textContent = q.intro ? (q.id === 'ihl' ? 'Where is home?' : `Where do you think ${nm(q.id)} is?`) : `Where is ${nm(q.id)}?`;
+    els.title.textContent = q.intro ? (p.kind === 'home' ? 'Where is home?' : `Where do you think ${nm(q.id)} is?`) : `Where is ${nm(q.id)}?`;
     els.sub.textContent = q.intro ? 'New place. Click the map to take a first guess. This one is not scored.'
       : area ? 'Click anywhere on it.' : wide ? 'Whole-state map this time. Click to drop your pin.' : 'Click the map to drop your pin.';
     let guess = null, res = null, g = null;
@@ -736,7 +942,7 @@ const QTYPES = {
     const p = P[q.id], truth = G[q.id], lake = p.kind === 'water' && p.hit && p.hit !== 'sound', line = isLine(q.id);
     const view = homeView(q.id);
     const opts = shuffle([q.id, ...distractors(q.id)]).map(id => ({ id, label: P[id].name }));
-    els.title.textContent = p.kind === 'water' ? 'Which water is highlighted?' : p.kind === 'island' ? 'Which island is highlighted?'
+    els.title.textContent = p.my === 'hike' ? 'Which of your hikes is marked?' : p.kind === 'water' ? 'Which water is highlighted?' : p.kind === 'island' ? 'Which island is highlighted?'
       : p.kind === 'peak' ? 'Which mountain is this?' : p.kind === 'pass' ? 'Which pass is this?' : 'Which place is marked?';
     els.sub.textContent = 'Use the water and roads around it.';
     let res = null, picked = null;
@@ -795,7 +1001,7 @@ const QTYPES = {
   },
 
   async dir(q, els) {
-    const p = P[q.id], all = dirAnchors(q.id), base = all.filter(a => a === 'sea' || a === 'ihl');
+    const p = P[q.id], all = dirAnchors(q.id), base = all.filter(a => a === 'sea' || a === 'ihl' || P[a].my === 'home');
     const a = base.length && (placeCh[q.id] ?? 0) >= 2 && Math.random() < 0.4 ? pick(base) : pick(all);
     const A = G[a], T = G[q.id];
     const view = viewFor([a, q.id], 0.1);
@@ -883,8 +1089,14 @@ const QTYPES = {
     return res;
   },
 
+  // Which road leads to one of the player's own places.
+  myroad(q, els) {
+    const p = P[q.id];
+    return QTYPES.link({ ...q, L: { q: `Which road takes you toward ${p.my === 'home' ? 'home' : nm(q.id)}?`, a: myRoad(q.id), show: [q.id], view: homeView(q.id).name } }, els);
+  },
+
   async link(q, els) {
-    const L = LINKS[q.id];
+    const L = q.L || LINKS[q.id];
     const view = L.view ? VIEWS[L.view] : viewFor(L.show);
     const ids = roadChoices(L.a, view);
     els.title.textContent = L.q;
@@ -1026,6 +1238,8 @@ async function ask(item, sess) {
   if (!res.quiet) {
     els.feedback.append(h('span', { class: 'verdict g' + (res.intro ? 'i' : res.grade), text: res.verdict }), h('p', { text: res.detail }));
     if (res.hook) els.feedback.append(h('p', { class: 'hook' }, h('b', { text: 'Remember' }), res.hook));
+    const mine = res.hook && q.key[0] === 'p' ? myLines(q.id) : [];
+    if (mine.length) els.feedback.append(h('p', { class: 'hook mine' }, h('b', { text: 'Your places' }), mine.join(' ')));
     if (!q.intro && !q.retry && res.grade === 0) els.feedback.append(h('p', { class: 'sub', text: 'You will get another go at this one in a moment.' }));
   }
   await waitNext(els, res.quiet ? 'Got it' : sess.i === sess.queue.length - 1 ? 'Finish' : 'Next');
@@ -1055,9 +1269,10 @@ async function runSession() {
     sess.i++;
   }
   state.sessions++;
+  const before = streakInfo();
   if (!state.days.includes(today())) state.days.push(today());
   save();
-  renderSummary(sess, !readyBefore && bossReady(c));
+  renderSummary(sess, !readyBefore && bossReady(c), before);
 }
 
 /* ================= chapter test: build the map ================= */
@@ -1137,9 +1352,190 @@ async function runBoss(free) {
   feedback.hidden = false;
 }
 
+/* ================= my places screen ================= */
+// Labelled reference points for placing a pin: Seattle, the big cities, and whatever the player has already met,
+// leaving out any whose label would land on one already chosen. u: map units per screen pixel.
+function refPlaces(view, u) {
+  const pri = id => (id === 'sea' ? 0 : P[id].big ? 1 : 2), out = [], taken = [];
+  const box = id => {
+    const [x, y] = proj(G[id]), w = (P[id].map || P[id].name).length * 8 * u, side = P[id].lab || 'r';
+    return side === 'r' ? [x - 6 * u, y - 9 * u, x + 10 * u + w, y + 9 * u] : side === 'l' ? [x - 10 * u - w, y - 9 * u, x + 6 * u, y + 9 * u]
+      : side === 't' ? [x - w / 2, y - 26 * u, x + w / 2, y + 6 * u] : [x - w / 2, y - 6 * u, x + w / 2, y + 24 * u];
+  };
+  const pool = [...new Set(['sea', ...Object.keys(P).filter(id => P[id].big), ...introPlaces()])]
+    .filter(id => !P[id].my && isPt(id) && inBox(G[id], view.box, 0.01 * view.tol)).sort((a, b) => pri(a) - pri(b));
+  for (const id of pool) {
+    const b = box(id);
+    if (taken.some(t => b[0] < t[2] && t[0] < b[2] && b[1] < t[3] && t[1] < b[3])) continue;
+    out.push(id); taken.push(b);
+    if (out.length >= 16) break;
+  }
+  return out;
+}
+function renderPlaces() {
+  token++;
+  screen = 'places';
+  nextBtn = null;
+  const draft = { kind: myHome() ? 'hike' : 'home', name: '', pt: null };
+  const HINT = { home: 'A name for it, like your town', lived: 'Where it was, like Kirkland', hike: 'The hike, like Wallace Falls', been: 'The place, like Palouse Falls' };
+  let view = VIEWS.state, focus = null, confirming = false;
+  const scene = d => {
+    d.shields(RKEYS);
+    refPlaces(view, d.u).forEach(id => d.place(id, 'ghost'));
+    for (const pl of my.places) {
+      if (!inBox(pl.pt, view.box)) continue;
+      if (pl.kind === 'hike') d.tri(pl.pt, 'hike'); else d.dot(pl.pt, 'mine');
+      if (pl.id === focus || (view.z === 2 && pl.kind !== 'hike') || my.places.length <= 6) d.label(pl.pt, pl.kind === 'home' ? 'Home' : pl.name, pl.id === focus ? 't' : 'r', 'mine');
+    }
+    if (draft.pt) { d.guess(draft.pt); d.label(draft.pt, draft.name.trim() || (draft.kind === 'home' ? 'Home' : 'New place'), 't', 'mine'); }
+  };
+  // Names the map data already has a spot for: towns, peaks and passes the game teaches, and well-known trailheads.
+  const known = Object.keys(P).filter(id => !P[id].my && !P[id].hidden && isPt(id) && G[id]).map(id => [id === 'ihl' ? 'Issaquah Highlands' : P[id].name, G[id]])
+    .concat(Object.keys(SPOTS).filter(k => G[k]).map(k => [SPOTS[k], G[k]]));
+  const nameIn = h('input', { class: 'field', id: 'placeName', type: 'text', maxlength: 40, autocomplete: 'off' });
+  const kinds = h('div', { class: 'chips', role: 'group', 'aria-label': 'Kind of place' }), sugg = h('div', { class: 'chips' }), status = h('p', { class: 'sub' });
+  const saveBtn = h('button', { class: 'sign purple', type: 'button', disabled: true }, h('span', { text: 'Save this place' }));
+  const zoomOut = h('button', { class: 'linkbtn', type: 'button', text: 'Show the whole state', onclick: () => { view = VIEWS.state; focus = null; refresh(); } });
+  const list = h('div', { class: 'group' }), sample = h('div', { class: 'group' });
+  const changed = () => { saveMy(); applyMy(); pushReminder(); refresh(); };
+
+  function drawList() {
+    const order = ['home', 'lived', 'hike', 'been'];
+    const rows = my.places.slice().sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || a.name.localeCompare(b.name)).map(pl => h('div', { class: 'prow' },
+      h('i', { class: 'pmark ' + (pl.kind === 'hike' ? 'tri' : 'dot'), 'aria-hidden': 'true' }),
+      h('button', { class: 'linkbtn nm', type: 'button', title: 'Show on the map', text: pl.kind === 'home' && pl.name !== 'Home' ? `Home (${pl.name})` : pl.name,
+        onclick: () => { focus = pl.id; view = viewFor([pl.pt], 0.02); refresh(); } }),
+      h('span', { class: 'kind', text: MY_KINDS[pl.kind] }),
+      h('button', { class: 'linkbtn', type: 'button', text: 'Remove', 'aria-label': 'Remove ' + pl.name, onclick: () => { my.places = my.places.filter(x => x !== pl); changed(); } })));
+    list.replaceChildren(h('h3', { text: my.places.length ? `Your places (${my.places.length})` : 'Your places' }),
+      rows.length ? h('div', { class: 'plist' }, rows) : h('p', { class: 'sub', text: 'Nothing here yet. Add one above, or load the sample below to see how it works.' }));
+    if (rows.length > 1) {
+      list.append(confirming ? h('div', { class: 'confirm' }, h('p', { text: 'Remove all of your places, and what you have learned about them? Your progress in the chapters is not touched.' }),
+        h('div', { class: 'row' },
+          h('button', { class: 'btn danger', type: 'button', text: 'Remove them all', onclick: () => { my.places = []; confirming = false; changed(); } }),
+          h('button', { class: 'btn', type: 'button', text: 'Keep them', onclick: () => { confirming = false; refresh(); } })))
+        : h('div', {}, h('button', { class: 'linkbtn', type: 'button', text: 'Remove all my places', onclick: () => { confirming = true; refresh(); } })));
+    }
+  }
+  function drawSample() {
+    const ids = SAMPLE.places.map(sp => sp.id), have = my.places.some(pl => ids.includes(pl.id));
+    const missing = SAMPLE.places.some(sp => !my.places.some(pl => pl.id === sp.id) && !(sp.kind === 'home' && myHome()));
+    sample.replaceChildren(h('h3', { text: 'Sample set: ' + SAMPLE.title }), h('p', { class: 'sub', text: SAMPLE.about }),
+      h('div', { class: 'row' },
+        missing ? h('button', { class: 'btn', type: 'button', text: have ? 'Add the rest of the sample' : 'Load the sample', onclick: () => { addSample(); changed(); } }) : null,
+        have ? h('button', { class: 'linkbtn', type: 'button', text: 'Remove the sample places', onclick: () => { my.places = my.places.filter(pl => !ids.includes(pl.id)); changed(); } }) : null));
+  }
+  function refresh() {
+    const name = draft.name.trim(), typed = name.toLowerCase();
+    kinds.replaceChildren(...Object.keys(MY_KINDS).map(k => h('button', { class: 'chip pick' + (k === draft.kind ? ' is-on' : ''), type: 'button', text: MY_KINDS[k],
+      'aria-pressed': String(k === draft.kind), onclick: () => { draft.kind = k; refresh(); } })));
+    nameIn.placeholder = HINT[draft.kind];
+    const hits = typed.length < 2 ? [] : known.filter(g => g[0].toLowerCase().includes(typed)).slice(0, 4);
+    sugg.replaceChildren(...hits.map(g => h('button', { class: 'chip pick', type: 'button', text: g[0], title: 'Use this spot',
+      onclick: () => { draft.name = nameIn.value = g[0]; draft.pt = round4(g[1]); view = viewFor([draft.pt], 0.02); refresh(); } })));
+    sugg.hidden = !hits.length;
+    status.textContent = (draft.pt ? 'Pin placed. Click the map again to move it.'
+      : hits.length ? 'Pick a match to use its spot, or click the map where it is.' : 'Click the map where it is. The map zooms in after the first click so you can fine-tune.')
+      + (draft.kind === 'home' && myHome() ? ' Saving this replaces your current home.' : '');
+    saveBtn.disabled = !(draft.pt && (name || draft.kind === 'home'));
+    zoomOut.hidden = view === VIEWS.state;
+    drawList();
+    drawSample();
+    map.show(view, scene);
+  }
+  nameIn.addEventListener('input', () => { draft.name = nameIn.value; refresh(); });
+  saveBtn.addEventListener('click', () => {
+    if (draft.kind === 'home') my.places = my.places.filter(pl => pl.kind !== 'home');
+    const id = 'u' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+    my.places.push({ id, kind: draft.kind, name: draft.name.trim().slice(0, 40) || 'Home', pt: draft.pt });
+    focus = id;
+    draft.name = nameIn.value = ''; draft.pt = null;
+    if (draft.kind === 'home') draft.kind = 'hike';
+    changed();
+  });
+  panel().replaceChildren(
+    h('p', { class: 'eyebrow' }, h('span', { text: 'My places' }), h('button', { class: 'linkbtn', type: 'button', text: 'Back to the map', onclick: () => renderHome() })),
+    h('div', { class: 'group' }, h('h2', { text: 'Your own map' }),
+      h('p', { text: 'Add where you live, places you have lived, and hikes or trips you have done. They show up in purple on your maps and get worked into your questions.' }),
+      h('p', { class: 'sub', text: 'A place joins your sessions once the game reaches its part of the state. Your places stay on this device.' })),
+    h('div', { class: 'group' }, h('h3', { text: 'Add a place' }), kinds, h('label', { class: 'sr', for: 'placeName', text: 'Name' }), nameIn, sugg, status, saveBtn, h('div', {}, zoomOut)),
+    list, sample);
+  panel().scrollTop = 0;
+  stageMode('map');
+  map.onClick(pt => {
+    if (!inBox(pt, VIEWS.state.box)) return;
+    draft.pt = round4(pt);
+    if (view === VIEWS.state || !inBox(draft.pt, view.box)) view = viewFor([draft.pt], 0.02);
+    refresh();
+  });
+  refresh();
+}
+
+/* ================= streak and reminder boxes on the home screen ================= */
+const dayCount = n => (n === 1 ? '1 day' : n + ' days');
+function streakBox() {
+  const s = streakInfo(), t = today(), cells = [];
+  for (let i = 6; i >= 0; i--) {
+    const on = state.days.includes(t - i);
+    cells.push(h('div', { class: 'wk' + (on ? ' on' : i === 0 ? ' open' : '') }, h('span', { text: 'SMTWTFS'[new Date((t - i) * 86400000).getUTCDay()] }), h('i')));
+  }
+  const msg = !state.days.length ? 'Finish a session to start a streak.'
+    : s.ended ? 'Your last streak has ended. A session today starts a new one.'
+    : s.played ? `Day ${s.n} is done.${s.n > 1 && s.n >= s.best ? ' This is your longest streak.' : ''}`
+    : s.last ? `${dayCount(s.n)} so far. You missed yesterday, so play today to keep it going.`
+    : `${dayCount(s.n)} so far. Play today to make it ${s.n + 1}.`;
+  return h('div', { class: 'group' }, h('h3', { text: 'Your streak' }),
+    h('div', { class: 'week', role: 'img', 'aria-label': `Played ${cells.filter(c => c.classList.contains('on')).length} of the last 7 days` }, cells),
+    h('p', { text: msg }),
+    h('p', { class: 'sub', text: `${s.best ? `Longest streak: ${dayCount(s.best)}. ` : ''}One missed day is forgiven. Two in a row end the streak.` }));
+}
+let remindDraw = null;
+window.milepostBack = () => { if (screen !== 'home') renderHome(); };
+window.milepostNativeChanged = () => { if (remindDraw && screen === 'home') remindDraw(); };
+function reminderBox() {
+  const box = h('div', { class: 'group' });
+  let sent = '';
+  const perm = () => { try { return NATIVE ? NATIVE.notifyState() : Notification.permission === 'default' ? 'ask' : Notification.permission; } catch { return 'ask'; } };
+  const draw = () => {
+    const r = prefs.remind;
+    const set = fn => { fn(r); savePrefs(); pushReminder(); draw(); };
+    const check = (label, on, fn) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: on, onchange: ev => fn(ev.target.checked) }), h('span', { text: label }));
+    const allow = async () => { if (!NATIVE && Notification.permission === 'default') { try { await Notification.requestPermission(); } catch { /* stays unanswered */ } } };
+    box.replaceChildren(h('h3', { text: 'Daily reminder' }), check('Remind me to play', r.on, async on => { if (on) await allow(); sent = ''; set(x => { x.on = on; }); }));
+    if (!r.on) { box.append(h('p', { class: 'sub', text: 'A nudge at a time you choose, so your streak and your reviews do not slip.' })); return; }
+    const at = new Date(2000, 0, 1, ...r.time.split(':').map(Number)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const p = perm();
+    const note = !r.days.length ? 'Pick at least one day.'
+      : p === 'denied' ? (NATIVE ? 'Notifications are turned off for this app. Turn them on in Android settings.' : 'Notifications are blocked for this site. Allow them in your browser’s site settings.')
+      : NATIVE ? `You will get it at ${at} on the days you picked.`
+      : p === 'ask' ? 'Your browser has not been allowed to show notifications yet. Send a test to allow it.'
+      : `Set for ${at}. In a browser, the reminder can only show while this page is open in a tab.`;
+    box.append(
+      h('div', { class: 'frow' }, h('label', { for: 'remindTime', text: 'Time' }),
+        h('input', { class: 'field narrow', id: 'remindTime', type: 'time', value: r.time, onchange: ev => { if (/^\d\d:\d\d/.test(ev.target.value)) set(x => { x.time = ev.target.value.slice(0, 5); x.fired = 0; }); } })),
+      h('div', { class: 'fcol' }, h('span', { class: 'flabel', id: 'remindDays', text: 'Days' }),
+        h('div', { class: 'chips days', role: 'group', 'aria-labelledby': 'remindDays' }, ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((n, i) => h('button', { class: 'chip pick day' + (r.days.includes(i) ? ' is-on' : ''), type: 'button', text: n,
+          'aria-pressed': String(r.days.includes(i)), onclick: () => set(x => { x.days = x.days.includes(i) ? x.days.filter(d => d !== i) : x.days.concat(i).sort(); }) })))),
+      h('div', { class: 'fcol' }, h('label', { for: 'remindText', text: 'Message' }),
+        h('input', { class: 'field', id: 'remindText', type: 'text', maxlength: 80, value: r.text, placeholder: REMIND_TEXT, onchange: ev => set(x => { x.text = ev.target.value.trim(); }) })),
+      check('Skip it on days I have already played', r.skip, v => set(x => { x.skip = v; })),
+      check('Mention my streak', r.streak, v => set(x => { x.streak = v; })),
+      h('p', { class: 'sub', text: note }),
+      h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: 'Send a test now', onclick: async () => {
+        if (NATIVE) { try { NATIVE.testReminder(JSON.stringify(reminderPayload())); sent = 'Sent.'; } catch { sent = 'The app could not send it.'; } }
+        else { await allow(); sent = Notification.permission === 'granted' && showReminder() ? 'Sent. It reads: “' + reminderBody() + '”' : 'This browser would not show it.'; }
+        draw();
+      } }), sent ? h('span', { class: 'sub', role: 'status', text: sent }) : null));
+  };
+  remindDraw = draw;
+  draw();
+  return box;
+}
+
 /* ================= home and summary ================= */
 let stage = 'fog';
 function stageMode(mode) {
+  if (NATIVE) { try { NATIVE.setScreen(screen); } catch { /* an older app */ } }
   $('#map').hidden = mode !== 'map';
   $('#fog').hidden = mode !== 'fog';
   $('#tabs').hidden = screen !== 'home';
@@ -1156,7 +1552,11 @@ function showKnown() {
   map.onClick(null);
   map.show(view, d => {
     d.shields(metRoads());
-    HIKES.filter(id => inBox(G[id], view.box)).forEach(id => d.tri(G[id], 'hike'));
+    for (const pl of myMarks()) {
+      if (!inBox(pl.pt, view.box)) continue;
+      if (pl.kind === 'hike') d.tri(pl.pt, 'hike'); else d.dot(pl.pt, 'mine');
+      if (pl.kind === 'home') d.label(pl.pt, 'Home', 'r', 'mine');
+    }
     for (const id of met) {
       const named = view.z === 2 || placeCh[id] === state.ch || P[id].big || id === 'sea' || id === 'ihl';
       if (isLine(id) || P[id].kind === 'water') { if (named && view.z < 2 || view.z === 2 && !isLine(id)) d.place(id, 'known'); continue; }
@@ -1181,7 +1581,8 @@ function drawFog() {
     const [lon, lat, rx, ry] = c.fog;
     holes.append(s('ellipse', { cx: X(lon), cy: Y(lat), rx: rx * COS * K * k, ry: ry * K * k, fill: '#000' }));
   });
-  for (const id of HIKES) { const [x, y] = proj(G[id]); holes.append(s('circle', { cx: x, cy: y, r: 13 * u, fill: '#000' })); }
+  const marksOf = myMarks();
+  for (const pl of marksOf) { const [x, y] = proj(pl.pt); holes.append(s('circle', { cx: x, cy: y, r: 13 * u, fill: '#000' })); }
   const hatch = 7 * u;
   const defs = s('defs', {},
     s('pattern', { id: 'foghatch', width: hatch, height: hatch, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(38)' },
@@ -1196,9 +1597,11 @@ function drawFog() {
     GEO.lakes.filter(l => z0(l.id, '1')).map(l => s('path', { class: 'lake', d: pathOf(l.rings, true), 'fill-rule': 'evenodd' })),
     RKEYS.filter(id => ROADS[id].zs.includes('0')).map(id => s('path', { class: 'road', d: roadPath[id] })));
   const marks = s('g');
-  for (const id of HIKES) {
-    const [x, y] = proj(G[id]), k = 5 * u;
-    marks.append(s('path', { class: 'tri hike', d: `M${x},${y - k}L${x + k * 0.95},${y + k * 0.7}L${x - k * 0.95},${y + k * 0.7}Z` }, s('title', { text: 'You hiked ' + P[id].name })));
+  const tri = (x, y, k) => `M${x},${y - k}L${x + k * 0.95},${y + k * 0.7}L${x - k * 0.95},${y + k * 0.7}Z`;
+  for (const pl of marksOf) {
+    const [x, y] = proj(pl.pt);
+    const tip = s('title', { text: pl.kind === 'hike' ? 'You hiked ' + pl.name : pl.kind === 'home' ? 'Home' : pl.kind === 'lived' ? 'You lived here: ' + pl.name : 'You have been to ' + pl.name });
+    marks.append(pl.kind === 'hike' ? s('path', { class: 'tri hike', d: tri(x, y, 5 * u) }, tip) : s('circle', { class: 'dot mine', cx: x, cy: y, r: 4 * u }, tip));
   }
   CHAPTERS.forEach((c, i) => {
     const [x, y] = proj(c.post);
@@ -1206,9 +1609,11 @@ function drawFog() {
     marks.append(s('circle', { class: 'post-c' + cls, cx: x, cy: y, r: 11 * u }, s('title', { text: `Chapter ${i + 1}: ${c.title}` })),
       s('text', { class: 'post-t' + cls, x, y: y + 4.5 * u, 'text-anchor': 'middle', 'font-size': 12.5 * u, 'pointer-events': 'none', text: i + 1 }));
   });
-  const legX = x0 + 18 * u, legY = y0 + vh - 22 * u;
-  marks.append(s('path', { class: 'tri hike', d: `M${legX},${legY - 5 * u}L${legX + 5 * u},${legY + 3.5 * u}L${legX - 5 * u},${legY + 3.5 * u}Z` }),
-    s('text', { class: 'fog-note', x: legX + 12 * u, y: legY + 3.5 * u, 'font-size': 11.5 * u, text: 'hikes you have done' }));
+  if (marksOf.length) {
+    const legX = x0 + 18 * u, legY = y0 + vh - 22 * u, hikes = marksOf.every(pl => pl.kind === 'hike');
+    marks.append(marksOf.some(pl => pl.kind === 'hike') ? s('path', { class: 'tri hike', d: tri(legX, legY, 5 * u) }) : s('circle', { class: 'dot mine', cx: legX, cy: legY, r: 4 * u }),
+      s('text', { class: 'fog-note', x: legX + 12 * u, y: legY + 3.5 * u, 'font-size': 11.5 * u, text: hikes ? 'hikes you have done' : 'your places' }));
+  }
   host.append(s('svg', { class: 'map', viewBox: `${x0} ${y0} ${vw} ${vh}`, role: 'img', 'aria-label': clear ? 'Washington, with every chapter cleared' : 'Washington, under fog except the parts you have learned' },
     defs, s('path', { class: 'st-land', d: stateD }), under,
     clear ? null : s('g', { mask: 'url(#fogmask)' }, s('path', { class: 'st-fog', d: stateD }), s('path', { d: stateD, fill: 'url(#foghatch)' })),
@@ -1217,9 +1622,12 @@ function drawFog() {
 
 function headerStats() {
   $('#brandNum').textContent = knownCount();
-  const n = streak(), el = $('#streak');
-  el.hidden = !n;
-  el.replaceChildren(h('b', { text: n }), ' day streak');
+  $('#brandNum').classList.toggle('wide', knownCount() > 99);
+  const s = streakInfo(), el = $('#streak');
+  el.hidden = !s.n;
+  el.classList.toggle('is-open', !s.played);
+  el.title = s.played ? 'Today is done.' : 'Play today to keep your streak.';
+  el.replaceChildren(h('b', { text: s.n }), ' day streak');
 }
 const itemName = key => (key[0] === 'p' ? P[key.slice(2)].name : key[0] === 'r' ? ROADS[key.slice(2)].name : null);
 
@@ -1269,6 +1677,11 @@ function renderHome() {
     h('div', { class: 'stat' }, h('b', { text: knownCount() }), h('span', { text: 'things you know' })),
     h('div', { class: 'stat' }, h('b', { text: due }), h('span', { text: 'due for review' })),
     h('div', { class: 'stat' }, h('b', { text: streak() }), h('span', { text: 'day streak' }))));
+  kids.push(streakBox());
+  kids.push(h('div', { class: 'group' }, h('h3', { text: 'My places' }),
+    h('p', { class: 'sub', text: my.places.length ? myCount() + '. They are drawn in purple and worked into your questions.'
+      : 'Add your home, places you have lived and hikes you have done. They show up in purple on your maps and get worked into your questions.' }),
+    h('div', {}, h('button', { class: 'btn', type: 'button', text: my.places.length ? 'Edit my places' : 'Add my places', onclick: () => renderPlaces() }))));
 
   const row = k => {
     const cd = card(k), d = cd.due - today();
@@ -1278,9 +1691,11 @@ function renderHome() {
   };
   const mine = state.intro.filter(k => 'pr'.includes(k[0]) && card(k));
   const here = mine.filter(k => c.units.includes(k)), earlier = mine.filter(k => !c.units.includes(k));
-  if (mine.length) {
+  const own = my.intro.filter(k => k[0] === 'p' && card(k));
+  if (mine.length || own.length) {
     kids.push(h('div', { class: 'group' }, h('h3', { text: 'What you know' }),
       here.length ? h('div', { class: 'atlas' }, here.map(row)) : null,
+      own.length ? h('details', { class: 'more' }, h('summary', { text: `Your places (${own.length})` }), h('div', { class: 'atlas' }, own.map(row))) : null,
       earlier.length ? h('details', { class: 'more', open: !here.length }, h('summary', { text: `Earlier chapters (${earlier.length})` }), h('div', { class: 'atlas' }, earlier.map(row))) : null));
   }
 
@@ -1291,7 +1706,8 @@ function renderHome() {
         h('span', { class: 'st', text: st === 'done' ? 'cleared' : st === 'now' ? 'here' : 'locked' }));
     }))));
 
-  if (!inClaude) {
+  if (canRemind()) kids.push(reminderBox());
+  if (!inClaude && !NATIVE) {
     const box = h('div', { class: 'group' }, h('h3', { text: 'Play on more than one device' }));
     if (who) {
       box.append(h('p', { class: 'sub' }, 'Syncing as ', h('b', { text: who }), '. ', h('span', { id: 'syncState', text: syncLine() })),
@@ -1317,7 +1733,7 @@ function renderHome() {
   const resetLink = h('button', { class: 'linkbtn', type: 'button', text: 'Reset all progress', onclick: () => {
     resetBox.replaceChildren(h('div', { class: 'confirm' }, h('p', { text: who ? 'Erase everything you have learned and start from fog? This also clears it on every device syncing as ' + who + '. This cannot be undone.' : 'Erase everything you have learned here and start from fog? This cannot be undone.' }),
       h('div', { class: 'row' },
-        h('button', { class: 'btn danger', type: 'button', text: 'Erase my progress', onclick: () => { state = blank(); state.resetAt = Date.now(); save(); renderHome(); } }),
+        h('button', { class: 'btn danger', type: 'button', text: 'Erase my progress', onclick: () => { state = blank(); state.resetAt = Date.now(); my.cards = {}; my.intro = []; save(); renderHome(); } }),
         h('button', { class: 'btn', type: 'button', text: 'Keep it', onclick: () => resetBox.replaceChildren(resetLink) }))));
   } });
   resetBox.append(resetLink);
@@ -1332,7 +1748,7 @@ function renderHome() {
   flushRemote();
 }
 
-function renderSummary(sess, bossJustOpened) {
+function renderSummary(sess, bossJustOpened, before) {
   screen = 'summary';
   flushRemote();
   headerStats();
@@ -1340,15 +1756,20 @@ function renderSummary(sess, bossJustOpened) {
   const hits = scored.filter(r => r.res.grade === 2).length;
   const met = sess.results.filter(r => r.q.intro).map(r => (r.q.type === 'idea' ? IDEAS[r.q.id].title : itemName(r.q.key)));
   const shaky = [...new Set(scored.filter(r => r.res.grade === 0 && itemName(r.q.key)).map(r => itemName(r.q.key)))];
-  const tomorrow = Object.values(state.cards).filter(c => c.due === today() + 1).length;
+  const tomorrow = cardKeys().filter(k => card(k).due === today() + 1).length;
   showKnown();
   stageMode('map');
   $('#tabs').hidden = true;
   const kids = [
     h('p', { class: 'eyebrow' }, h('span', { text: 'Session done' })),
     h('h1', { text: `${hits} of ${scored.length} on target` }),
-    h('p', { text: 'The map on the left now shows everything you have met so far.' }),
   ];
+  const now = streakInfo();
+  if (before && !before.played) {
+    kids.push(h('p', { class: 'streakline' }, h('b', { text: 'Day ' + now.n }),
+      now.n === 1 ? (before.ended ? ' of a new streak.' : ' of your streak. Come back tomorrow for day 2.') : ` of your streak.${now.n > before.best ? ' Your longest yet.' : ''}`));
+  }
+  kids.push(h('p', { text: 'The map now shows everything you have met so far.' }));
   if (met.length) kids.push(h('div', { class: 'group' }, h('h3', { text: 'New this session' }), h('p', { text: met.join(', ') + '.' })));
   if (shaky.length) kids.push(h('div', { class: 'group' }, h('h3', { text: 'Coming back sooner' }), h('p', { text: shaky.join(', ') + '. Missing these is how they stick.' })));
   kids.push(h('p', { class: 'sub', text: tomorrow ? `${tomorrow} reviews are lined up for tomorrow.` : 'Nothing is lined up for tomorrow yet.' }));
@@ -1431,12 +1852,12 @@ async function start() {
   }
   G = GEO.places;
   G.msi = G.h_si;
-  ({ VIEWS, P, MYPINS, ROADS, MINOR, WATER_Z, IDEAS, LINKS, TRIPS, FACTS, MCS, CHAPTERS } = window.MILEPOST_CONTENT({ G, miles, fmt, bearing }));
+  ({ VIEWS, P, SPOTS, SAMPLE, ROADS, MINOR, WATER_Z, IDEAS, LINKS, TRIPS, FACTS, MCS, CHAPTERS } = window.MILEPOST_CONTENT({ G, miles, fmt, bearing,
+    my: { homeHere, lived: () => my.places.filter(pl => pl.kind === 'home' || pl.kind === 'lived').map(pl => pl.pt) } }));
   for (const k in VIEWS) VIEWS[k].name = k;
   const area = v => (v.box[2] - v.box[0]) * (v.box[3] - v.box[1]);
   VORDER = Object.values(VIEWS).sort((a, b) => area(a) - area(b));
   METRO = [VIEWS.lake, VIEWS.east, VIEWS.wide];
-  HIKES = Object.keys(P).filter(k => P[k].kind === 'hike');
   RKEYS = Object.keys(ROADS);
   CHAPTERS.forEach((c, i) => { for (const u of c.units) { if (u[0] === 'p') placeCh[u.slice(2)] = i; if (u[0] === 'r') roadCh[u.slice(2)] = i; } });
   for (const r of GEO.roads) { roadLines[r.id] = r.lines.map(l => l.map(proj)); roadPath[r.id] = pathOf(r.lines, false); }
@@ -1448,17 +1869,23 @@ async function start() {
   for (const id in P) if (P[id].at) G[id] = P[id].river ? nearestOn(feature(id).xy, P[id].at).pt : P[id].at;
   state = loadLocal() || blank();
   normalize();
-  if (!inClaude) loadName();
+  // Saves from before "My places" had the sample set built in, so they keep it.
+  if (!loadMy() && state.sessions > 0) addSample();
+  applyMy();
+  loadPrefs();
+  if (!inClaude && !NATIVE) loadName();
   map = createMap($('#map'));
   $('#tabFog').addEventListener('click', () => { stage = 'fog'; stageMode('fog'); });
   $('#tabKnown').addEventListener('click', () => { stage = 'map'; showKnown(); stageMode('map'); });
   new ResizeObserver(() => { if (!$('#fog').hidden) drawFog(); }).observe($('#fog'));
-  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__milepost = { check: selfCheck, G, miles, proj, P, CHAPTERS, views: VIEWS, state: () => state,
-    reload: () => { state = loadLocal() || blank(); normalize(); renderHome(); },
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__milepost = { check: selfCheck, G, miles, proj, P, TRIPS, CHAPTERS, views: VIEWS, state: () => state, my: () => my, typesFor, myLines, myUnits, streakInfo, reminderPayload,
+    reload: () => { state = loadLocal() || blank(); normalize(); my = blankMy(); loadMy(); applyMy(); loadPrefs(); renderHome(); },
     show: (v, fn) => { stageMode('map'); map.show(VIEWS[v], fn); } };
   renderHome();
   initCloud();
   remoteSync();
+  pushReminder();
+  setInterval(checkReminder, 30000);
 }
 start();
 })();

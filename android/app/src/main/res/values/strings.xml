@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Milepost Washington</string>
+    <string name="channel_daily">Daily reminder</string>
+    <string name="channel_daily_about">The reminder to play that you set up in the game.</string>
+</resources>

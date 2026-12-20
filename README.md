@@ -15,6 +15,34 @@ Plain HTML, CSS and JavaScript. No build step: open `index.html` from any static
 Progress is saved in the browser you play in. To carry it between devices, enter the same name on each one
 (home screen, "Play on more than one device"). There is no password. Synced progress is stored with textdb.dev.
 
+## My places, streaks and reminders
+
+- **My places** (home screen, "My places"): add a home, places you have lived, hikes and places you have been.
+  They are drawn in purple, mentioned in feedback ("Your Wallace Falls hike is 1.1 mi north-east of here"),
+  and turned into questions of their own: pin drops, which-road questions and road trips through your hikes.
+  A sample set, the one the game was first built around, can be loaded from the same screen.
+  Your places, and progress on the questions made from them, stay on the device and are never synced.
+- The game is built outward from the Issaquah Highlands. If your home is there it is called "home";
+  otherwise it is called by name and your own home becomes an extra reference point.
+- **Streak**: a day counts once a session or chapter test is finished. One missed day is forgiven; two in a row end it.
+- **Daily reminder** (home screen): time, days, message, skip-if-played and streak mention. In a browser it can
+  only show while the page is open. The Android app schedules it properly through the
+  `window.MilepostNative` bridge described in `app.js`.
+
+## Android app
+
+`android/` is a small app that wraps this same game: one screen with a WebView, and the game files copied
+into the app when it is built (the `syncWeb` task), so there is only one copy of the game. It asks for no
+internet access. Progress stays on the device and the name sync is switched off. The daily reminder becomes
+a real notification (`Reminders.kt`), and the back gesture returns to the game's home screen.
+
+Build a debug copy with Android Studio, or from `android/` with a recent JDK:
+
+    ./gradlew assembleDebug
+
+The result is `android/app/build/outputs/apk/debug/app-debug.apk`. It needs Android 11 or newer.
+The app falls back to the phone's own font, because the web fonts are not bundled.
+
 ## Map data
 
 - US Census Bureau: cartographic boundary files (state outlines, city limits) and TIGER/Line roads

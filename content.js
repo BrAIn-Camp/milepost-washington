@@ -3,7 +3,11 @@
    Positions and shapes are not here; they come from geo.json. */
 window.MILEPOST_CONTENT = api => {
 'use strict';
-const { G, miles, fmt, bearing } = api;
+const { G, miles, fmt, bearing, my } = api;
+// The game is built outward from the Issaquah Highlands. A player whose own home is there
+// (see "My places") gets it called home; everyone else gets it by name.
+const H = (home, plain) => (my.homeHere() ? home : plain);
+const COUNT = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 
 // z: 2 = metro, 1 = regional, 0 = whole state. tol scales how close a pin has to be.
 const VIEWS = {
@@ -21,7 +25,7 @@ const VIEWS = {
   state: { box: [-125.0, 45.35, -116.55, 49.15], tol: 8, z: 0 },
 };
 
-/* kind: city, home, peak, pass, mark (a landmark), island, water, hike.
+/* kind: city, home, peak, pass, mark (a landmark), island, water. (hike and mine are the player's own places.)
    side / band: Lake Washington questions (chapters 1 and 2 only).
    big: also asked on the whole-state map once it is solid.
    hit: a lake id, or 'sound'. river / line: long features, hit within w miles.
@@ -30,8 +34,13 @@ const P = {
   // ---- chapter 1 ----
   sea: { name: 'Downtown Seattle', short: 'downtown Seattle', kind: 'city', r: 1.2, lab: 'l', side: 'w', band: 'mid', shapeHit: false,
     hook: 'Downtown sits on Elliott Bay, on the strip of land between Puget Sound and Lake Washington. The shaded outline is the whole city of Seattle.' },
-  ihl: { name: 'Home (Issaquah Highlands)', short: 'home', map: 'Home', kind: 'home', r: 1.2, lab: 'r', side: 'e',
-    hook: 'Home is on the Eastside, east of both lakes, on the hill just above I-90 and downtown Issaquah.' },
+  ihl: { the: true, r: 1.2, lab: 'r', side: 'e',
+    get name() { return H('Home (Issaquah Highlands)', 'Issaquah Highlands'); },
+    get short() { return H('home', null); },
+    get map() { return H('Home', 'Highlands'); },
+    get kind() { return H('home', 'mark'); },
+    get hook() { return H('Home is on the Eastside, east of both lakes, on the hill just above I-90 and downtown Issaquah.',
+      'The neighbourhood on the hill just above I-90 and downtown Issaquah, on the Eastside, east of both lakes.'); } },
   lkwa: { name: 'Lake Washington', kind: 'water', hit: 'lkwa',
     hook: 'The long north-south lake. West of it is the Seattle side. East of it is the Eastside.' },
   pug: { name: 'Puget Sound', kind: 'water', hit: 'sound',
@@ -44,9 +53,9 @@ const P = {
   mer: { name: 'Mercer Island', kind: 'city', r: 1.5, lab: 'b',
     hook: 'The island in the south half of the lake. I-90 hops across its north end on the way to Bellevue.' },
   uw: { name: 'University of Washington', short: 'UW', map: 'UW', kind: 'city', r: 1.0, lab: 'l', side: 'w', band: 'north',
-    hook: 'North of downtown, where the 520 bridge leaves Seattle. Your college years were right here.' },
+    hook: 'North of downtown, where the 520 bridge leaves Seattle.' },
   kir: { name: 'Kirkland', kind: 'city', r: 1.5, lab: 'r', side: 'e', band: 'north',
-    hook: 'On the east shore, north of the 520 bridge. You lived here, across the water from north Seattle.' },
+    hook: 'On the east shore, north of the 520 bridge, across the water from north Seattle.' },
   iss: { name: 'Issaquah', kind: 'city', r: 1.3, lab: 'b', side: 'e',
     hook: 'At the south end of Lake Sammamish, on I-90, where the foothills begin.' },
   red: { name: 'Redmond', kind: 'city', r: 1.5, lab: 'r', side: 'e',
@@ -61,7 +70,7 @@ const P = {
   new: { name: 'Newcastle', kind: 'city', r: 1.5, lab: 'l', side: 'e', band: 'south',
     hook: 'Between Bellevue and Renton, on the west slope of Cougar Mountain.' },
   sam: { name: 'Sammamish', kind: 'city', r: 1.7, lab: 'r', side: 'e',
-    hook: 'The plateau on the east side of Lake Sammamish, a few miles north of home.' },
+    get hook() { return `The plateau on the east side of Lake Sammamish, a few miles north of ${H('home', 'Issaquah')}.`; } },
   bot: { name: 'Bothell', kind: 'city', r: 1.5, lab: 't', band: 'north',
     hook: 'Just past the north end of the lake, where I-405 meets SR-522.' },
   woo: { name: 'Woodinville', kind: 'city', r: 1.5, lab: 'r', side: 'e', band: 'north',
@@ -76,7 +85,7 @@ const P = {
   snq: { name: 'Snoqualmie', kind: 'city', r: 2, lab: 't',
     hook: 'East of Issaquah on I-90, beside Snoqualmie Falls.' },
   nbd: { name: 'North Bend', kind: 'city', r: 2, lab: 'b',
-    hook: 'The last town before I-90 climbs to the pass. Mount Si is right above it, and your Rattlesnake Ledge hike starts nearby.' },
+    hook: 'The last town before I-90 climbs to the pass. Mount Si is right above it, and Rattlesnake Ledge is just to the south.' },
 
   // ---- chapter 3: the I-5 spine ----
   tac: { name: 'Tacoma', kind: 'city', big: true, r: 1.5, lab: 'l',
@@ -133,23 +142,23 @@ const P = {
 
   // ---- chapter 5: the passes ----
   psn: { name: 'Snoqualmie Pass', kind: 'pass', r: 1.5, lab: 't',
-    hook: 'Where I-90 crosses the Cascade crest. Your Snow Lake and Granite Mountain hikes are right by it.' },
+    hook: 'Where I-90 crosses the Cascade crest, about 50 miles east of Seattle.' },
   lkke: { name: 'Keechelus Lake', kind: 'water', hit: 'lkke',
     hook: 'The long lake I-90 runs beside just after Snoqualmie Pass. Seeing it means you are on the east side.' },
   cle: { name: 'Cle Elum', kind: 'city', r: 1.5, lab: 't',
     hook: 'The first real town east of the pass on I-90.' },
   ell: { name: 'Ellensburg', kind: 'city', big: true, r: 1.5, lab: 'b',
-    hook: 'Where the mountains end and the open country begins, about 90 miles from home on I-90. I-82 splits off here toward Yakima.' },
+    get hook() { return `Where the mountains end and the open country begins, about 90 miles from ${H('home', 'Issaquah')} on I-90. I-82 splits off here toward Yakima.`; } },
   mon: { name: 'Monroe', kind: 'city', r: 1.4, lab: 't',
     hook: 'On US-2 east of Everett, where the Skykomish valley begins. North-east of Woodinville.' },
   gol: { name: 'Gold Bar', kind: 'city', r: 1.4, lab: 'b',
-    hook: 'A small town on US-2 east of Monroe. Your Wallace Falls hike starts here.' },
+    hook: 'A small town on US-2 east of Monroe. The Wallace Falls trail starts here.' },
   pst: { name: 'Stevens Pass', kind: 'pass', r: 1.5, lab: 't',
     hook: 'Where US-2 crosses the Cascade crest, north of Snoqualmie Pass. Lake Serene is on the way up.' },
   lea: { name: 'Leavenworth', kind: 'city', r: 1.5, lab: 't',
-    hook: 'The Bavarian-style town on US-2, east of Stevens Pass. Your Icicle Ridge hike starts at the edge of town.' },
+    hook: 'The Bavarian-style town on US-2, east of Stevens Pass, where Icicle Creek comes out of the mountains.' },
   pbl: { name: 'Blewett Pass', kind: 'pass', r: 1.5, lab: 'r',
-    hook: 'On US-97, the north-south road that links US-2 near Leavenworth to I-90 near Cle Elum. Your Iron Bear hike is just off it.' },
+    hook: 'On US-97, the north-south road that links US-2 near Leavenworth to I-90 near Cle Elum.' },
   enu: { name: 'Enumclaw', kind: 'city', r: 1.5, lab: 'r',
     hook: 'On the plateau south-east of Auburn. The last town before the road climbs toward Mount Rainier.' },
 
@@ -232,9 +241,9 @@ const P = {
   bak: { name: 'Mount Baker', kind: 'peak', big: true, r: 1.8, lab: 'r',
     hook: 'The snowy volcano east of Bellingham. The northernmost of the state’s five volcanoes.' },
   grf: { name: 'Granite Falls', kind: 'city', r: 1.4, lab: 'r',
-    hook: 'In the foothills east of Marysville, at the start of the Mountain Loop Highway. Your Lake 22 and Big Four Ice Caves hikes are out this road.' },
+    hook: 'In the foothills east of Marysville, at the start of the Mountain Loop Highway. Lake 22 and the Big Four Ice Caves are out this road.' },
   lkdi: { name: 'Diablo Lake', kind: 'water', hit: 'lkdi',
-    hook: 'The turquoise lake on SR-20 in the North Cascades. You hiked Thunder Knob here.' },
+    hook: 'The turquoise lake on SR-20 in the North Cascades, held back by Diablo Dam.' },
   pwa: { name: 'Washington Pass', kind: 'pass', r: 1.5, lab: 't',
     hook: 'The high point of SR-20, where the North Cascades Highway crosses the crest. Closed by snow every winter.' },
   win: { name: 'Winthrop', kind: 'city', r: 1.5, lab: 'r',
@@ -291,26 +300,29 @@ const P = {
   lbe: { name: 'Long Beach', kind: 'city', r: 1.5, lab: 'r',
     hook: 'On the long sand peninsula at the state’s south-west corner, just north of the mouth of the Columbia.' },
 
-  // Hikes you logged. Shown as purple triangles; used in road-trip questions.
-  h_rat: { name: 'Rattlesnake Ledge', kind: 'hike', hidden: true, lab: 'b' },
-  h_si: { name: 'Mount Si', kind: 'hike', hidden: true, lab: 't' },
-  h_ten: { name: 'Teneriffe Falls', kind: 'hike', hidden: true, lab: 'r' },
-  h_mail: { name: 'Mailbox Peak', kind: 'hike', hidden: true, lab: 't' },
-  h_mason: { name: 'Mason Lake', kind: 'hike', hidden: true, lab: 'b' },
-  h_def: { name: 'Mount Defiance', kind: 'hike', hidden: true, lab: 't' },
-  h_tal: { name: 'Talapus Lake', kind: 'hike', hidden: true, lab: 'b' },
-  h_gran: { name: 'Granite Mountain', kind: 'hike', hidden: true, lab: 'b' },
-  h_snow: { name: 'Snow Lake', kind: 'hike', hidden: true, lab: 't' },
-  h_snoq: { name: 'Snoqualmie Mountain', kind: 'hike', hidden: true, lab: 'r' },
-  h_wal: { name: 'Wallace Falls', kind: 'hike', hidden: true, lab: 't' },
-  h_ser: { name: 'Lake Serene', kind: 'hike', hidden: true, lab: 'b' },
-  h_big4: { name: 'Big Four Ice Caves', kind: 'hike', hidden: true },
-  h_l22: { name: 'Lake 22', kind: 'hike', hidden: true },
-  h_diab: { name: 'Diablo Lake and Thunder Knob', kind: 'hike', hidden: true },
-  h_ici: { name: 'Icicle Ridge', kind: 'hike', hidden: true, lab: 'b' },
-  h_iron: { name: 'Iron Bear', kind: 'hike', hidden: true },
 };
-const MYPINS = [[-122.3370, 47.6175], 'uw', 'kir', 'ihl']; // Denny Triangle (hand-placed), then three from the data
+
+/* Trailheads the map data has a position for. They are not taught. They are offered as suggestions
+   when a player adds a hike under "My places", and the sample set below uses them. */
+const SPOTS = {
+  h_rat: 'Rattlesnake Ledge', h_si: 'Mount Si', h_ten: 'Teneriffe Falls', h_mail: 'Mailbox Peak', h_mason: 'Mason Lake',
+  h_def: 'Mount Defiance', h_tal: 'Talapus Lake', h_gran: 'Granite Mountain', h_snow: 'Snow Lake', h_snoq: 'Snoqualmie Mountain',
+  h_wal: 'Wallace Falls', h_ser: 'Lake Serene', h_big4: 'Big Four Ice Caves', h_l22: 'Lake 22', h_diab: 'Diablo Lake and Thunder Knob',
+  h_ici: 'Icicle Ridge', h_iron: 'Iron Bear',
+};
+/* A ready-made set for "My places": the places this game was first built around.
+   at: a position from the map data. pt: a hand-placed [lon, lat]. */
+const SAMPLE = {
+  title: 'An Eastside life',
+  about: 'The set this game was first built around: home in the Issaquah Highlands, three other places lived around Lake Washington, and 17 hikes.',
+  places: [
+    { id: 's_home', kind: 'home', name: 'Issaquah Highlands', at: 'ihl' },
+    { id: 's_denny', kind: 'lived', name: 'Denny Triangle', pt: [-122.3370, 47.6175] },
+    { id: 's_uw', kind: 'lived', name: 'UW, the college years', at: 'uw' },
+    { id: 's_kir', kind: 'lived', name: 'Kirkland', at: 'kir' },
+    ...Object.keys(SPOTS).map(k => ({ id: 's_' + k, kind: 'hike', name: SPOTS[k], at: k })),
+  ],
+};
 
 /* Roads you get asked about. type: I interstate, U US route, S state route.
    zs: zoom levels the road is drawn at. hints: where a shield sits, and at which zooms.
@@ -329,7 +341,7 @@ const ROADS = {
   sr167: { name: 'SR-167', type: 'S', num: '167', zs: '12', view: 'sound', hints: [[-122.23, 47.34, '12']],
     hook: 'SR-167 is the Valley Freeway. It runs south from Renton through Kent and Auburn to Puyallup, a few miles east of I-5.' },
   sr18: { name: 'SR-18', type: 'S', num: '18', zs: '12', view: 'sound', hints: [[-122.05, 47.39, '12']],
-    hook: 'SR-18 is the diagonal shortcut. It leaves I-90 near Snoqualmie, cuts south-west behind Tiger Mountain to Auburn, and meets I-5 at Federal Way. From home it is the way to Tacoma without going through Seattle.' },
+    get hook() { return `SR-18 is the diagonal shortcut. It leaves I-90 near Snoqualmie, cuts south-west behind Tiger Mountain to Auburn, and meets I-5 at Federal Way. From ${H('home', 'Issaquah')} it is the way to Tacoma without going through Seattle.`; } },
   sr16: { name: 'SR-16', type: 'S', num: '16', zs: '12', view: 'kitsap', hints: [[-122.6, 47.38, '1']],
     hook: 'SR-16 leaves I-5 in Tacoma, crosses the Narrows Bridge, and runs north past Gig Harbor and Port Orchard to Bremerton.' },
   sr3: { name: 'SR-3', type: 'S', num: '3', zs: '12', view: 'kitsap', hints: [[-122.7, 47.69, '1']],
@@ -364,13 +376,21 @@ const WATER_Z = { lkwa: '012', lksa: '12', lkun: '2', lkch: '01', lkro: '01', lk
 const road = id => d => { d.road(id); d.shields([id]); };
 const IDEAS = {
   sides: { title: 'Two sides of one lake', view: 'lake',
-    body: ['Lake Washington splits the area in two. West of the lake is Seattle. East of the lake is the Eastside.',
-      'You have lived on both. The four purple pins are your addresses: two on the Seattle side, two on the Eastside.'],
-    scene: d => {
+    // Purple pins are the player's own home and places lived, where they fall on this map.
+    pins: () => my.lived().filter(p => p[0] > VIEWS.lake.box[0] && p[0] < VIEWS.lake.box[2] && p[1] > VIEWS.lake.box[1] && p[1] < VIEWS.lake.box[3]),
+    get body() {
+      const pins = this.pins(), w = pins.filter(p => p[0] < -122.255).length, e = pins.length - w;
+      const n = k => COUNT[k] || k;
+      return ['Lake Washington splits the area in two. West of the lake is Seattle. East of the lake is the Eastside.',
+        !pins.length ? 'Almost everything in this chapter is on one side or the other. Knowing which side is half of knowing where it is.'
+          : w && e ? `You have lived on both. The purple pins are places you have lived: ${n(w)} on the Seattle side, ${n(e)} on the Eastside.`
+            : `The purple ${pins.length === 1 ? 'pin is where' : 'pins are places'} you have lived, on the ${w ? 'Seattle side' : 'Eastside'}.`];
+    },
+    scene(d) {
       d.lake('lkwa');
       d.area([-122.375, 47.70], 'Seattle side');
       d.area([-122.12, 47.70], 'Eastside');
-      for (const m of MYPINS) d.dot(typeof m === 'string' ? G[m] : m, 'mine');
+      for (const p of this.pins()) d.dot(p, 'mine');
     } },
   ends: { title: 'The lake has two tips', view: 'east',
     body: ['Kenmore sits at the north tip of Lake Washington and Renton at the south tip.',
@@ -395,8 +415,8 @@ const IDEAS = {
       d.shields(['i5']); d.place('sea'); d.place('tac');
     } },
   passes: { title: 'Two ways over the Cascades', view: 'pass',
-    body: ['The Cascade crest runs north to south and splits the state into a wet west side and a dry east side. Two main roads cross it from the Seattle area.',
-      'I-90 goes over Snoqualmie Pass, straight east from home. US-2 goes over Stevens Pass, farther north. On the far side, US-97 over Blewett Pass ties the two together.'],
+    get body() { return ['The Cascade crest runs north to south and splits the state into a wet west side and a dry east side. Two main roads cross it from the Seattle area.',
+      `I-90 goes over Snoqualmie Pass, straight east from ${H('home', 'Issaquah')}. US-2 goes over Stevens Pass, farther north. On the far side, US-97 over Blewett Pass ties the two together.`]; },
     scene: d => {
       d.road('i90'); d.road('us2');
       d.area([-121.9, 47.15], 'West side'); d.area([-120.75, 47.55], 'East side');
@@ -407,8 +427,8 @@ const IDEAS = {
       'I-90 crosses it once, at Vantage. After the Tri-Cities it turns west and becomes the border with Oregon.'],
     scene: d => { d.place('col'); d.shields(['i90', 'us2']); d.place('ell'); } },
   east: { title: 'I-90, end to end', view: 'state',
-    body: ['Stay on I-90 east from home and you cross the whole state: Snoqualmie Pass, Ellensburg, the Columbia at Vantage, Moses Lake, Ritzville, Spokane. About 265 miles.',
-      'Spokane is almost exactly due east of Seattle, in the far corner by Idaho. Everything else in this chapter hangs off it: Colville to the north, Pullman to the south.'],
+    get body() { return [`Stay on I-90 east from ${H('home', 'Issaquah')} and you cross the whole state: Snoqualmie Pass, Ellensburg, the Columbia at Vantage, Moses Lake, Ritzville, Spokane. About 265 miles.`,
+      'Spokane is almost exactly due east of Seattle, in the far corner by Idaho. Everything else in this chapter hangs off it: Colville to the north, Pullman to the south.']; },
     scene: d => { d.road('i90'); d.shields(['i90']); d.place('sea'); d.place('ell'); d.place('spo'); } },
   north: { title: 'North of Everett', view: 'north',
     body: ['Keep going up I-5 and the towns come in a line: Marysville, Mount Vernon, Bellingham, then Blaine at the Canadian border.',
@@ -442,14 +462,14 @@ const LINKS = {
   // 3
   l_lyn: { q: 'Which road ends at Lynnwood, where it rejoins I-5?', a: 'i405', show: ['lyn', 'bel'], view: 'sound' },
   l_sea_tac: { q: 'Seattle to Tacoma. Which road?', a: 'i5', show: ['sea', 'tac'], view: 'sound' },
-  l_home_tac: { q: 'Home to Tacoma, skipping Seattle. Which road takes you from I-90 down to Auburn and I-5?', a: 'sr18', show: ['ihl', 'aub', 'fed'], view: 'sound' },
+  l_home_tac: { get q() { return `${H('Home', 'The Issaquah Highlands')} to Tacoma, skipping Seattle. Which road takes you from I-90 down to Auburn and I-5?`; }, a: 'sr18', show: ['ihl', 'aub', 'fed'], view: 'sound' },
   l_ren_puy: { q: 'Renton to Puyallup, down the valley. Which road?', a: 'sr167', show: ['ren', 'knt', 'puy'], view: 'sound' },
   l_eve_oly: { q: 'Everett to Olympia. Which road?', a: 'i5', show: ['eve', 'oly'], view: 'sound' },
   // 4
   l_tac_gig: { q: 'Tacoma to Gig Harbor, over the Narrows Bridge. Which road?', a: 'sr16', show: ['tac', 'gig'], view: 'kitsap' },
   l_bre_pou: { q: 'Bremerton to Silverdale and Poulsbo. Which road?', a: 'sr3', show: ['bre', 'sil', 'pou'], view: 'kitsap' },
   // 5
-  l_home_ell: { q: 'Home to Ellensburg. Which road?', a: 'i90', show: ['ihl', 'ell'], view: 'pass' },
+  l_home_ell: { get q() { return `${H('Home', 'The Issaquah Highlands')} to Ellensburg. Which road?`; }, a: 'i90', show: ['ihl', 'ell'], view: 'pass' },
   l_eve_lea: { q: 'Everett to Leavenworth. Which road?', a: 'us2', show: ['eve', 'lea'], view: 'pass' },
   l_lea_ell: { q: 'Leavenworth to Ellensburg, over Blewett Pass. Which road?', a: 'us97', show: ['lea', 'pbl', 'ell'], view: 'pass' },
   // 6
@@ -483,7 +503,6 @@ const TRIPS = {
   t_520: { road: 'sr520', q: 'Drive 520 east from Seattle. In what order do you reach these?', stops: ['uw', 'med', 'bel', 'red'], dir: 'e' },
   t_405: { road: 'i405', q: 'Drive I-405 north from Renton. In what order do you reach these?', stops: ['ren', 'new', 'bel', 'kir', 'bot'], dir: 'n' },
   t_i90b: { road: 'i90', q: 'Keep going east on I-90 from Bellevue. In what order do you reach these?', stops: ['bel', 'iss', 'snq', 'nbd'], dir: 'e' },
-  t_hike: { road: 'i90', q: 'These are hikes you have done. Driving I-90 east from home, in what order do you reach them?', stops: ['h_rat', 'h_mail', 'h_mason', 'h_gran', 'h_snow'], dir: 'e' },
   // 3
   t_i5n: { road: 'i5', view: 'sound', q: 'Drive I-5 north from downtown Seattle. In what order do you reach these?', stops: ['sea', 'sho', 'lyn', 'eve'], dir: 'n' },
   t_167: { road: 'sr167', view: 'sound', q: 'Drive SR-167 south from Renton. In what order do you reach these?', stops: ['ren', 'knt', 'aub', 'puy'], dir: 's' },
@@ -492,9 +511,8 @@ const TRIPS = {
   t_16: { road: 'sr16', view: 'kitsap', q: 'Drive SR-16 from Tacoma toward Bremerton. In what order do you reach these?', stops: ['tac', 'tnb', 'gig', 'por'], dir: 'n' },
   t_3: { road: 'sr3', view: 'kitsap', q: 'Drive SR-3 north from Bremerton. In what order do you reach these?', stops: ['bre', 'sil', 'pou'], dir: 'n' },
   // 5
-  t_i90c: { road: 'i90', view: 'pass', q: 'Drive I-90 east from home. In what order do you reach these?', stops: ['ihl', 'nbd', 'psn', 'cle', 'ell'], dir: 'e' },
+  t_i90c: { road: 'i90', view: 'pass', get q() { return `Drive I-90 east from ${H('home', 'the Issaquah Highlands')}. In what order do you reach these?`; }, stops: ['ihl', 'nbd', 'psn', 'cle', 'ell'], dir: 'e' },
   t_us2: { road: 'us2', view: 'pass', q: 'Drive US-2 east from Everett. In what order do you reach these?', stops: ['eve', 'mon', 'gol', 'pst', 'lea'], dir: 'e' },
-  t_us2hike: { road: 'us2', view: 'pass', q: 'Places you have hiked along US-2. Driving east from Everett, in what order do you reach them?', stops: ['h_wal', 'h_ser', 'pst', 'h_ici'], dir: 'e' },
   // 6
   t_i90d: { road: 'i90', view: 'central', q: 'Drive I-90 east from Cle Elum. In what order do you reach these?', stops: ['cle', 'ell', 'van', 'mos'], dir: 'e' },
   t_i82: { road: 'i82', view: 'central', q: 'Drive I-82 south-east from Ellensburg. In what order do you reach these?', stops: ['ell', 'yak', 'ric', 'kew'], dir: 'e' },
@@ -560,7 +578,7 @@ const FACTS = {
     why: () => `It is ${mi('sea', 'sta')} miles south, between Seattle and Tacoma.` },
   f_kent: { s: 'Kent is west of I-5.', a: false, show: ['knt', 'sta'], road: 'i5', view: 'sound', chk: () => east('sta', 'knt'),
     why: () => 'Kent is in the valley a few miles east of I-5, on SR-167.' },
-  f_sr18: { s: 'From home, SR-18 gets you to I-5 without driving through Seattle or Bellevue.', a: true, show: ['ihl', 'aub', 'fed'], road: 'sr18', view: 'sound',
+  f_sr18: { get s() { return `From ${H('home', 'the Issaquah Highlands')}, SR-18 gets you to I-5 without driving through Seattle or Bellevue.`; }, a: true, show: ['ihl', 'aub', 'fed'], road: 'sr18', view: 'sound',
     why: () => 'Take I-90 east a few miles to the SR-18 exit, then follow it south-west to Auburn and Federal Way.' },
   f_olywest: { s: 'Olympia is farther west than Tacoma.', a: true, show: ['tac', 'oly'], view: 'sound', chk: () => east('tac', 'oly'),
     why: () => 'I-5 bends west after Tacoma. Olympia is about 20 miles farther west, at the tip of the Sound.' },
@@ -586,14 +604,12 @@ const FACTS = {
     why: () => 'It starts at I-5 in Everett, 25 miles north.' },
   f_stevnorth: { s: 'Stevens Pass is north of Snoqualmie Pass.', a: true, show: ['psn', 'pst'], view: 'pass', chk: () => north('pst', 'psn'),
     why: () => `By about ${fmt((G.pst[1] - G.psn[1]) * 69.05)} miles. US-2 is the northern route, I-90 the southern one.` },
-  f_wallace: { s: 'Your Wallace Falls and Lake Serene hikes are both off US-2.', a: true, show: ['h_wal', 'h_ser'], road: 'us2', view: 'pass',
-    why: () => 'Wallace Falls is at Gold Bar. Lake Serene is a few miles farther east, on the way to Stevens Pass.' },
   f_leav90: { s: 'Leavenworth is on I-90.', a: false, show: ['lea', 'cle'], view: 'pass',
     why: () => 'Leavenworth is on US-2. The I-90 towns east of the pass are Cle Elum and Ellensburg.' },
   f_blewett: { s: 'Blewett Pass is on the road between Leavenworth and Ellensburg.', a: true, show: ['lea', 'pbl', 'ell'], road: 'us97', view: 'pass',
     chk: () => north('lea', 'pbl') && north('pbl', 'ell'), why: () => 'US-97 climbs over it, linking US-2 in the north to I-90 in the south.' },
   f_enum: { s: 'Enumclaw is north of I-90.', a: false, show: ['enu', 'ihl'], view: 'pass', chk: () => north('enu', 'ihl'),
-    why: () => `It is ${mi('ihl', 'enu')} miles south of home, on the way to Mount Rainier.` },
+    why: () => `It is ${mi('ihl', 'enu')} miles south of ${H('home', 'the Issaquah Highlands')}, on the way to Mount Rainier.` },
   // 6
   f_wen2: { s: 'Wenatchee is where US-2 reaches the Columbia River.', a: true, show: ['wen', 'lea'], road: 'us2', view: 'central',
     why: () => 'US-2 comes down from Stevens Pass through Leavenworth and meets the river at Wenatchee.' },
@@ -637,8 +653,6 @@ const FACTS = {
     why: () => 'Friday Harbor is on San Juan Island, farther north-west. Whidbey’s big town is Oak Harbor.' },
   f_bakereast: { s: 'Mount Baker is east of Bellingham.', a: true, show: ['bhm', 'bak'], view: 'north',
     chk: () => Math.abs(brg('bhm', 'bak') - 90) < 25, why: () => `Almost due east, ${mi('bhm', 'bak')} miles away.` },
-  f_granite: { s: 'Your Lake 22 and Big Four Ice Caves hikes are both east of Granite Falls.', a: true, show: ['grf', 'h_l22', 'h_big4'], view: 'north',
-    chk: () => east('h_l22', 'grf') && east('h_big4', 'grf'), why: () => 'Both are out the Mountain Loop Highway, which starts in Granite Falls.' },
   f_sr20winter: { s: 'SR-20 over Washington Pass stays open all winter.', a: false, show: ['pwa'], road: 'sr20', view: 'north',
     why: () => 'It closes with the first big snow, usually from late November into spring.' },
   f_winth: { s: 'Winthrop is on the west side of the Cascades.', a: false, show: ['pwa', 'win'], view: 'north', chk: () => east('pwa', 'win'),
@@ -695,7 +709,7 @@ const MCS = {
     a: 'The Olympics', opts: ['The Olympics', 'The Cascades', 'The Issaquah Alps', 'Mount Rainier'], show: ['sea'],
     scene: d => { d.area([-123.6, 47.8], 'Olympics'); d.area([-121.2, 47.75], 'Cascades'); },
     why: 'The Olympics are west, across the Sound and Hood Canal. The Cascades are behind you, to the east.' },
-  m_east: { label: 'Horizon', view: 'state', q: 'You are at home looking east on a clear day. Which mountains are in front of you?',
+  m_east: { label: 'Horizon', view: 'state', get q() { return `You are ${H('at home', 'in the Issaquah Highlands')} looking east on a clear day. Which mountains are in front of you?`; },
     a: 'The Cascades', opts: ['The Cascades', 'The Olympics', 'The Rockies', 'Mount St. Helens'], show: ['ihl'],
     scene: d => { d.area([-123.6, 47.8], 'Olympics'); d.area([-121.2, 47.75], 'Cascades'); },
     why: 'The Cascades. The Olympics are the other way, west across the Sound.' },
@@ -716,17 +730,17 @@ const MCS = {
 // fog: centre and size of the patch that clears on the state map. post: where the chapter number sits.
 const CHAPTERS = [
   { id: 'c1', title: 'Lake Washington and the two bridges', view: 'lake',
-    blurb: 'One lake, two bridges, two freeways. Learn which side everything is on, starting from places you have lived.',
+    blurb: 'One lake, two bridges, two freeways. Learn which side everything is on, starting from downtown Seattle.',
     units: ['p:sea', 'p:ihl', 'p:lkwa', 'i:sides', 'p:bel', 'f:f_across', 'r:i90', 'p:mer', 'l:l_mer', 'r:sr520', 'p:uw', 'f:f_520uw',
       'p:kir', 'l:l_uw_kir', 'f:f_kiruw', 'r:i5', 'l:l_i5', 'r:i405', 'l:l_bel_kir', 'f:f_405lake', 'p:pug', 'p:lksa', 'p:iss',
       'l:l_sea_iss', 't:t_i90', 'f:f_isslake', 'p:red', 'f:f_redfar', 'f:f_mercer'],
     boss: ['sea', 'uw', 'bel', 'kir', 'mer', 'iss', 'red', 'ihl'],
     fog: [-122.22, 47.62, 0.27, 0.19], post: [-122.36, 47.7] },
   { id: 'c2', title: 'The Eastside', view: 'east',
-    blurb: 'Fill in the rest of the Eastside, from the tips of the lake to the Issaquah Alps and out toward your I-90 hikes.',
+    blurb: 'Fill in the rest of the Eastside, from the tips of the lake to the Issaquah Alps and out I-90 to North Bend.',
     units: ['p:med', 't:t_520', 'i:ends', 'p:ren', 'p:ken', 'f:f_tips', 'p:new', 'l:l_ren_bel', 'f:f_newc', 'p:sam', 'f:f_samm', 'p:bot',
       'l:l_kir_bot', 't:t_405', 'p:woo', 'f:f_bothell', 'l:l_bel_red', 'p:cou', 'p:squ', 'p:tig', 'f:f_tiger', 'p:snq', 'p:nbd',
-      'l:l_iss_snq', 't:t_i90b', 'f:f_snq', 't:t_hike'],
+      'l:l_iss_snq', 't:t_i90b', 'f:f_snq'],
     boss: ['med', 'ren', 'ken', 'new', 'sam', 'bot', 'woo', 'tig', 'snq', 'nbd'],
     fog: [-122.03, 47.6, 0.42, 0.27], post: [-121.95, 47.55] },
   { id: 'c3', title: 'The I-5 spine, Everett to Olympia', view: 'sound',
@@ -744,9 +758,9 @@ const CHAPTERS = [
     boss: ['bai', 'bre', 'sil', 'pou', 'kin', 'por', 'vas', 'gig', 'tnb'],
     fog: [-122.82, 47.6, 0.4, 0.5], post: [-122.78, 47.62] },
   { id: 'c5', title: 'Over the passes: Snoqualmie, Stevens, Blewett', view: 'pass',
-    blurb: 'Two roads cross the Cascades from here: I-90 past your hikes, and US-2 past your other hikes. Learn both, and the road that joins them.',
+    blurb: 'Two roads cross the Cascades from here: I-90 over Snoqualmie Pass and US-2 over Stevens Pass. Learn both, and the road that joins them.',
     units: ['i:passes', 'p:psn', 'p:lkke', 'f:f_keech', 'p:cle', 'p:ell', 'l:l_home_ell', 't:t_i90c', 'r:us2', 'p:mon', 'f:f_us2start', 'p:gol',
-      'p:pst', 'f:f_stevnorth', 'f:f_wallace', 'p:lea', 'l:l_eve_lea', 'f:f_leav90', 't:t_us2', 't:t_us2hike', 'r:us97', 'p:pbl',
+      'p:pst', 'f:f_stevnorth', 'p:lea', 'l:l_eve_lea', 'f:f_leav90', 't:t_us2', 'r:us97', 'p:pbl',
       'l:l_lea_ell', 'f:f_blewett', 'p:enu', 'f:f_enum', 'm:m_east'],
     boss: ['mon', 'gol', 'pst', 'lea', 'pbl', 'psn', 'cle', 'ell', 'enu'],
     fog: [-121.15, 47.45, 0.95, 0.58], post: [-120.95, 47.2] },
@@ -767,7 +781,7 @@ const CHAPTERS = [
   { id: 'c8', title: 'The north: Bellingham, the islands, North Cascades', view: 'north',
     blurb: 'North of Everett: the I-5 towns up to Canada, Whidbey and the San Juans to the west, and the one road over the North Cascades.',
     units: ['i:north', 'p:mar', 'p:mtv', 'p:bhm', 'f:f_bhmcan', 'p:bla', 'f:f_i5end', 'l:l_eve_bhm', 't:t_i5b', 'p:muk', 'p:whi', 'm:m_cli', 'p:oak',
-      'p:dec', 'f:f_whidbridge', 'p:ana', 'p:fri', 'm:m_fri', 'f:f_friday', 'p:bak', 'f:f_bakereast', 'p:grf', 'f:f_granite',
+      'p:dec', 'f:f_whidbridge', 'p:ana', 'p:fri', 'm:m_fri', 'f:f_friday', 'p:bak', 'f:f_bakereast', 'p:grf',
       'r:sr20', 'l:l_ana', 't:t_whi', 'p:lkdi', 'p:pwa', 'f:f_sr20winter', 'p:win', 'f:f_winth', 'l:l_mtv_win', 't:t_20'],
     boss: ['mar', 'mtv', 'bhm', 'bla', 'oak', 'ana', 'fri', 'grf', 'win', 'bak'],
     fog: [-121.9, 48.5, 1.75, 0.55], post: [-122.3, 48.62] },
@@ -787,5 +801,5 @@ const CHAPTERS = [
     fog: [-122.4, 46.25, 1.9, 0.75], post: [-122.5, 46.1] },
 ];
 
-return { VIEWS, P, MYPINS, ROADS, MINOR, WATER_Z, IDEAS, LINKS, TRIPS, FACTS, MCS, CHAPTERS };
+return { VIEWS, P, SPOTS, SAMPLE, ROADS, MINOR, WATER_Z, IDEAS, LINKS, TRIPS, FACTS, MCS, CHAPTERS };
 };
