@@ -53,7 +53,7 @@ window.addEventListener('unhandledrejection', e => __errs.push('rej ' + (e.reaso
       if (check) { note(); check.click(); continue; }
       const wedges = [...document.querySelectorAll('#map .wedge:not(.is-locked)')];
       if (wedges.length) { note(); wedges[rnd(wedges.length)].dispatchEvent(new MouseEvent('click', { bubbles: true })); continue; }
-      if (document.querySelector('#map svg.is-clickable')) { note(); __clickMap(/^Click on/.test(title)); continue; }
+      if (document.querySelector('#map svg.is-clickable')) { note(); __clickMap(/^(Click|Tap) on/.test(title)); continue; }
       if (++idle > 200) { seen.push('STUCK: ' + eyebrow + ' | ' + title); return seen; }
     }
     seen.push('LOOP LIMIT');

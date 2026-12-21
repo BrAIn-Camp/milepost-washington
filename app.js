@@ -29,6 +29,9 @@ const pick = arr => arr[Math.floor(Math.random() * arr.length)];
 const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 const fmt = mi => (mi < 10 ? mi.toFixed(1) : String(Math.round(mi)));
 const today = () => Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000) / 86400000);
+// Fingers or a mouse? Decides the wording ("tap" or "click"), the size of small buttons and whether keyboard hints show.
+const TOUCH = !!window.MilepostNative || !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
+const TAP = TOUCH ? 'Tap' : 'Click', tap = TAP.toLowerCase(), tapped = TOUCH ? 'tapped' : 'clicked';
 
 /* ================= content (filled in at start) ================= */
 let VIEWS, P, SPOTS, SAMPLE, ROADS, MINOR, WATER_Z, IDEAS, LINKS, TRIPS, FACTS, MCS, CHAPTERS;
@@ -168,20 +171,36 @@ function createMap(host) {
     }
   }
   svg.append(gLand, gShape, gWater, gGrat, gRoads, gDyn, gScale);
-  host.append(svg);
+  // Zoom buttons. With a finger, pinching does the zooming, so only "whole map" is shown, and only once zoomed in.
+  const zoomBtn = (cls, label, text, fn) => h('button', { class: cls, type: 'button', 'aria-label': label, title: label, text, onclick: fn });
+  const btnIn = zoomBtn('step', 'Zoom in', '+', () => zoomBy(1.7)), btnOut = zoomBtn('step', 'Zoom out', '−', () => zoomBy(1 / 1.7));
+  const btnHome = zoomBtn('whole', 'Show the whole map', 'Whole map', () => { cam.k = 1; redraw(); });
+  host.append(svg, h('div', { class: 'zoom' }, btnIn, btnOut, btnHome));
 
   let view = VIEWS.lake, scene = null, clickFn = null, u = 1, vis = { x0: 0, y0: 0, w: 1, h: 1 };
+  // The camera. base is the whole map for the current question (zoom 1); the player can zoom in on it and
+  // slide around inside it, but never out past it, so a question is no easier than it was drawn to be.
+  const MAXK = 6;
+  let base = vis, baseU = 1, cam = { k: 1, cx: 0, cy: 0 }, boxes = [];
 
   function fit() {
     const [w, so, e, n] = view.box;
     const x0 = X(w), y0 = Y(n), vw = X(e) - x0, vh = Y(so) - y0;
-    svg.setAttribute('viewBox', `${x0} ${y0} ${vw} ${vh}`);
     const r = host.getBoundingClientRect();
     const pw = Math.max(r.width, 10), ph = Math.max(r.height, 10);
-    u = Math.max(vw / pw, vh / ph);
-    vis = { x0: x0 - (pw * u - vw) / 2, y0: y0 - (ph * u - vh) / 2, w: pw * u, h: ph * u };
+    baseU = Math.max(vw / pw, vh / ph);
+    base = { x0: x0 - (pw * baseU - vw) / 2, y0: y0 - (ph * baseU - vh) / 2, w: pw * baseU, h: ph * baseU };
+    const k = cam.k = Math.max(1, Math.min(MAXK, cam.k));
+    const cl = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    u = baseU / k;
+    vis = { w: base.w / k, h: base.h / k };
+    vis.x0 = cl(cam.cx - vis.w / 2, base.x0, base.x0 + base.w - vis.w);
+    vis.y0 = cl(cam.cy - vis.h / 2, base.y0, base.y0 + base.h - vis.h);
+    cam.cx = vis.x0 + vis.w / 2; cam.cy = vis.y0 + vis.h / 2;
+    svg.setAttribute('viewBox', `${vis.x0} ${vis.y0} ${vis.w} ${vis.h}`);
     const z = String(view.z);
     for (const o of zoomed) o.el.style.display = o.zs.includes(z) ? '' : 'none';
+    btnHome.hidden = k < 1.02; btnOut.disabled = k < 1.02; btnIn.disabled = k > MAXK - 0.02;
   }
   const dms = v => { const m = Math.round(Math.abs(v) * 60); return `${Math.floor(m / 60)}°${String(m % 60).padStart(2, '0')}′`; };
   function drawFrame() {
@@ -219,10 +238,27 @@ function createMap(host) {
       const [x, y] = proj(pt), k = 6.2 * u;
       gDyn.append(s('path', { class: 'dia ' + cls, d: `M${x},${y - k}L${x + k},${y}L${x},${y + k}L${x - k},${y}Z` }));
     },
+    // A label goes on the side asked for. If it would run off the map or over a label already drawn,
+    // it moves to another side of its dot, and as a last resort slides back onto the map.
     label(pt, text, side = 'r', cls = '') {
       const [x, y] = proj(pt);
-      const a = { r: ['start', 9, 4.6], l: ['end', -9, 4.6], t: ['middle', 0, -10], b: ['middle', 0, 20] }[side];
-      gDyn.append(s('text', { class: 'lbl ' + cls, x: x + a[1] * u, y: y + a[2] * u, 'text-anchor': a[0], 'font-size': 14 * u, 'stroke-width': 3.6 * u, text }));
+      const A = { r: ['start', 9, 4.6], l: ['end', -9, 4.6], t: ['middle', 0, -10], b: ['middle', 0, 20] };
+      const el = s('text', { class: 'lbl ' + cls, 'font-size': 14 * u, 'stroke-width': 3.6 * u, text });
+      const put = (sd, dx = 0) => { const a = A[sd]; build(el, { x: x + a[1] * u + dx, y: y + a[2] * u, 'text-anchor': a[0] }, []); };
+      gDyn.append(el);
+      put(side);
+      let w = 0;
+      try { w = el.getBBox().width; } catch { /* not drawn yet */ }
+      const m = 3 * u, R = vis.x0 + vis.w, B = vis.y0 + vis.h;
+      if (!w || x < vis.x0 || x > R || y < vis.y0 || y > B) return;
+      const boxOf = sd => { const a = A[sd], bx = x + a[1] * u - (a[0] === 'start' ? 0 : a[0] === 'end' ? w : w / 2), by = y + a[2] * u; return [bx, by - 11 * u, bx + w, by + 4 * u]; };
+      const fits = b => b[0] >= vis.x0 + m && b[2] <= R - m && b[1] >= vis.y0 + m && b[3] <= B - m
+        && !boxes.some(t => b[0] < t[2] && t[0] < b[2] && b[1] < t[3] && t[1] < b[3]);
+      const best = [...{ r: 'rltb', l: 'lrtb', t: 'tbrl', b: 'btrl' }[side]].find(sd => fits(boxOf(sd))) || side;
+      const b = boxOf(best);
+      const dx = b[2] - b[0] > vis.w - 2 * m ? 0 : Math.max(0, vis.x0 + m - b[0]) - Math.max(0, b[2] - (R - m));
+      put(best, dx);
+      boxes.push([b[0] + dx, b[1], b[2] + dx, b[3]]);
     },
     water(pt, text) { const [x, y] = proj(pt); gDyn.append(s('text', { class: 'lbl water', x, y, 'text-anchor': 'middle', 'font-size': 15 * u, 'stroke-width': 3 * u, text })); },
     area(pt, text) { const [x, y] = proj(pt); gDyn.append(s('text', { class: 'lbl area', x, y, 'text-anchor': 'middle', 'font-size': 17 * u, text })); },
@@ -272,6 +308,7 @@ function createMap(host) {
         const m = 16 * u;
         if (x < vis.x0 + m || x > vis.x0 + vis.w - m || y < vis.y0 + m || y > vis.y0 + vis.h - m) continue;
         const g = shieldG(id); g.setAttribute('transform', `translate(${x},${y}) scale(${u * 1.05})`); gDyn.append(g);
+        boxes.push([x - 15 * u, y - 13 * u, x + 15 * u, y + 14 * u]);   // labels keep clear of road shields
       }
     },
     badge(pt, n) {
@@ -299,18 +336,80 @@ function createMap(host) {
     },
   };
 
-  function redraw() { fit(); drawFrame(); gDyn.replaceChildren(); gShape.replaceChildren(); if (scene) scene(D); }
+  function redraw() { fit(); drawFrame(); gDyn.replaceChildren(); gShape.replaceChildren(); boxes = []; if (scene) scene(D); }
+
+  /* Zooming and sliding. Two fingers pinch, one finger (or a held mouse button) slides the map once it is zoomed in,
+     and the mouse wheel zooms. A press that does not move stays an ordinary click, so answering works as before. */
+  const fingers = new Map();
+  let grab = null, moved = false, byTouch = false, frame = 0;
+  const local = ev => { const r = host.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; };
+  const under = ([px, py]) => [vis.x0 + px * u, vis.y0 + py * u];
+  const middle = p => (p.length > 1 ? [(p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2] : p[0]);
+  const spread = p => (p.length > 1 ? Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]) : 0);
+  // Zoom to k, keeping map point m under screen point (px, py).
+  function zoomTo(k, [px, py], m) {
+    k = Math.max(1, Math.min(MAXK, k));
+    const u2 = baseU / k;
+    cam = { k, cx: m[0] - px * u2 + base.w / k / 2, cy: m[1] - py * u2 + base.h / k / 2 };
+    fit();
+    if (!frame) frame = requestAnimationFrame(() => { frame = 0; redraw(); });
+  }
+  function zoomBy(f) { const r = host.getBoundingClientRect(), c = [r.width / 2, r.height / 2]; zoomTo(cam.k * f, c, under(c)); }
+  function regrab() {
+    const p = [...fingers.values()];
+    grab = p.length ? { k: cam.k, at: middle(p), m: under(middle(p)), d: spread(p) } : null;
+  }
+  svg.addEventListener('pointerdown', ev => {
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    if (!fingers.size) moved = false;
+    byTouch = ev.pointerType !== 'mouse';
+    fingers.set(ev.pointerId, local(ev));
+    if (fingers.size > 1) moved = true;
+    regrab();
+  });
+  svg.addEventListener('pointermove', ev => {
+    if (!fingers.has(ev.pointerId) || !grab) return;
+    fingers.set(ev.pointerId, local(ev));
+    const p = [...fingers.values()], mid = middle(p);
+    if (!moved) {
+      if (Math.hypot(mid[0] - grab.at[0], mid[1] - grab.at[1]) < 8) return;
+      moved = true;
+      try { svg.setPointerCapture(ev.pointerId); } catch { /* the press has already ended */ }
+    }
+    const k = grab.d > 0 ? grab.k * spread(p) / grab.d : cam.k;
+    if (k <= 1 && cam.k <= 1) return;
+    zoomTo(k, mid, grab.m);
+  });
+  const lift = ev => { if (fingers.delete(ev.pointerId)) regrab(); };
+  svg.addEventListener('pointerup', lift);
+  svg.addEventListener('pointercancel', lift);
+  svg.addEventListener('wheel', ev => {
+    ev.preventDefault();
+    const p = local(ev);
+    zoomTo(cam.k * Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.0016)), p, under(p));
+  }, { passive: false });
+  // The click that ends a slide or a pinch is not an answer.
+  svg.addEventListener('click', ev => { if (moved) { moved = false; ev.stopPropagation(); ev.preventDefault(); } }, true);
   svg.addEventListener('click', ev => {
+    const touch = byTouch; byTouch = false;
     if (!clickFn) return;
     const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY;
     const q = pt.matrixTransform(svg.getScreenCTM().inverse());
-    clickFn(unproj(q.x, q.y));
+    clickFn(unproj(q.x, q.y), touch);
   });
   new ResizeObserver(() => redraw()).observe(host);
   return {
-    show(v, fn) { view = v; scene = fn; redraw(); },
+    // keep: stay zoomed in if this is the same map as before (used where the player is placing a pin of their own).
+    show(v, fn, keep) { if (!keep || v !== view) cam.k = 1; view = v; scene = fn; redraw(); },
     redraw,
     onClick(fn) { clickFn = fn; svg.classList.toggle('is-clickable', !!fn); },
+    home() { cam.k = 1; },
+    // Zoom back out if any of these points has slid out of sight, so an answer is never shown off screen.
+    ensure(pts) {
+      const m = 24 * u;
+      if (cam.k > 1 && pts.some(pt => { const [x, y] = proj(pt); return x < vis.x0 + m || x > vis.x0 + vis.w - m || y < vis.y0 + m || y > vis.y0 + vis.h - m; })) cam.k = 1;
+    },
+    zoom: () => cam.k,
   };
 }
 let map = null;
@@ -413,7 +512,7 @@ async function remoteSync() {
   } catch { if (name === who) remoteStatus = 'error'; }
   remoteBusy = false;
   syncNote();
-  if (screen === 'home' && $('#syncState')) $('#syncState').textContent = syncLine();
+  if ($('#syncState')) $('#syncState').textContent = syncLine();
   if (remoteAgain || remoteUnsent) queueRemote();
 }
 // Wait for a pause before syncing, and wait longer in the middle of a session.
@@ -887,10 +986,30 @@ function choose(els, opts) {
         btns.forEach((b, j) => { b.disabled = true; b.classList.add(opts[j].id === rightId ? 'is-right' : opts[j].id === o.id ? 'is-wrong' : 'is-dim'); });
       } });
     } }, o.icon, h('span', {}, o.label, o.small && h('small', { text: o.small })), h('span', { class: 'key', text: i + 1 })));
-    els.controls.append(h('div', { class: 'choices' + (opts.length === 2 ? ' two' : '') }, btns));
+    const short = opts.length === 4 && opts.every(o => String(o.label).length <= 18);
+    els.controls.append(h('div', { class: 'choices' + (opts.length === 2 ? ' two' : short ? ' four' : '') }, btns));
   });
 }
-const mapClick = () => new Promise(resolve => map.onClick(pt => { map.onClick(null); resolve(pt); }));
+// Waits for the player's spot on the map. A mouse click answers at once. A finger is less exact and covers the spot,
+// so a tap only places the pin: it can be moved, and zoomed in on, until the Check button is pressed.
+// place(pt) draws the pin; ok(pt) can turn a spot down.
+function pinInput(els, place, o = {}) {
+  return new Promise(resolve => {
+    let pt = null, btn = null;
+    const done = () => { map.onClick(null); if (btn) { btn.remove(); els.sub.hidden = true; } resolve(pt); };
+    map.onClick((p, touch) => {
+      if (o.ok && !o.ok(p)) return;
+      pt = p;
+      if (!touch) return done();
+      place(p);
+      if (btn) return;
+      btn = h('button', { class: 'sign purple', type: 'button', onclick: done }, h('span', { text: o.label || 'Check my pin' }));
+      els.controls.append(btn);
+      els.sub.textContent = 'Tap again to move it. Pinch to zoom in. Then check it.';
+      btn.scrollIntoView({ block: 'nearest' });
+    });
+  });
+}
 function nudge(text) {
   const el = $('#nudge'); el.textContent = text; el.hidden = false;
   clearTimeout(nudge.t); nudge.t = setTimeout(() => { el.hidden = true; }, 2200);
@@ -906,8 +1025,8 @@ const QTYPES = {
     const anchors = anchorsFor(q.id, view, !c || c.box <= 1 ? 3 : c.box <= 3 ? 2 : 1);
     const area = p.kind === 'water' || isLine(q.id);
     els.title.textContent = q.intro ? (p.kind === 'home' ? 'Where is home?' : `Where do you think ${nm(q.id)} is?`) : `Where is ${nm(q.id)}?`;
-    els.sub.textContent = q.intro ? 'New place. Click the map to take a first guess. This one is not scored.'
-      : area ? 'Click anywhere on it.' : wide ? 'Whole-state map this time. Click to drop your pin.' : 'Click the map to drop your pin.';
+    els.sub.textContent = q.intro ? `New place. ${TAP} the map to take a first guess. This one is not scored.`
+      : area ? `${TAP} anywhere on it.` : wide ? `Whole-state map this time. ${TAP} to drop your pin.` : `${TAP} the map to drop your pin.`;
     let guess = null, res = null, g = null;
     map.show(view, d => {
       d.shields(shieldsFor(c));
@@ -918,12 +1037,13 @@ const QTYPES = {
       if (guess) d.guess(guess);
       if (res) d.place(q.id, 'truth');
     });
-    guess = await mapClick();
+    guess = await pinInput(els, pt => { guess = pt; map.redraw(); });
     g = gradePin(q.id, guess, view);
+    map.ensure([guess, g.ref]);
     const grade = g.grade;
     if (g.area) {
       res = { grade, verdict: grade === 2 ? 'Right' : grade ? 'Close' : 'Not yet',
-        detail: grade === 2 ? `That is ${nm(q.id)}.` : `${cap(nm(q.id))} is to the ${dirName(bearing(guess, g.ref))} of your click.` };
+        detail: grade === 2 ? `That is ${nm(q.id)}.` : `${cap(nm(q.id))} is to the ${dirName(bearing(guess, g.ref))} of your ${TOUCH ? 'pin' : 'click'}.` };
     } else {
       const city = !!GEO.shapes[q.id] && p.shapeHit !== false;
       res = { grade, verdict: grade === 2 ? 'Bullseye' : grade ? 'Close' : 'Not yet',
@@ -1007,7 +1127,7 @@ const QTYPES = {
     const view = viewFor([a, q.id], 0.1);
     const deg = bearing(A, T);
     els.title.textContent = `From ${nm(a)}, which way is ${nm(q.id)}?`;
-    els.sub.textContent = 'Click a direction on the compass.';
+    els.sub.textContent = `${TAP} a direction on the compass.`;
     const st = { picked: null, right: null };
     let res = null;
     const chosen = new Promise(resolve => {
@@ -1069,22 +1189,23 @@ const QTYPES = {
   async roadpick(q, els) {
     const r = ROADS[q.id], view = roadView(q.id);
     const cands = [...new Set([q.id, ...knownRoads().filter(id => roadInView(id, view) && ROADS[id].zs.includes(String(view.z)))])];
-    els.title.textContent = `Click on ${r.name}.`;
+    els.title.textContent = `${TAP} on ${r.name}.`;
     els.sub.textContent = 'The red lines are the highways. Their shields are hidden.';
     let res = null, guess = null;
     const marks = anchorsFor(null, view, 3);
     map.show(view, d => { if (res) { d.road(q.id, 'good'); d.shields(cands); } marks.forEach(a => d.place(a)); if (guess) d.guess(guess); });
-    let near = null;
-    for (;;) {
-      guess = await mapClick();
-      near = cands.map(id => [id, milesToRoad(id, guess)]).sort((x, y) => x[1] - y[1]);
-      if (near[0][1] <= 1.6 * view.tol) break;
-      guess = null; nudge('Click closer to one of the red roads.');
-    }
+    const nearest = pt => cands.map(id => [id, milesToRoad(id, pt)]).sort((x, y) => x[1] - y[1]);
+    guess = await pinInput(els, pt => { guess = pt; map.redraw(); }, { label: 'Check this road', ok: pt => {
+      if (nearest(pt)[0][1] <= 1.6 * view.tol) return true;
+      nudge(`${TAP} closer to one of the red roads.`);
+      return false;
+    } });
+    const near = nearest(guess);
+    map.ensure([guess]);
     const mine = near.find(n => n[0] === q.id)[1];
     const grade = near[0][0] === q.id || mine <= 0.35 * view.tol ? 2 : 0;
     res = { grade, verdict: grade ? 'Right' : 'Not yet',
-      detail: grade ? `That is ${r.name}.` : `You clicked ${ROADS[near[0][0]].name}. ${r.name} is highlighted in green.`, hook: grade ? null : r.hook };
+      detail: grade ? `That is ${r.name}.` : `You ${tapped} ${ROADS[near[0][0]].name}. ${r.name} is highlighted in green.`, hook: grade ? null : r.hook };
     map.redraw();
     return res;
   },
@@ -1154,7 +1275,7 @@ const QTYPES = {
     const T = TRIPS[q.id], n = T.stops.length;
     const view = T.view ? VIEWS[T.view] : viewFor(T.stops, 0.02);
     els.title.textContent = T.q;
-    els.sub.textContent = 'Click the stops in order. Click a filled slot to take it back.';
+    els.sub.textContent = `${TAP} the stops in order. ${TAP} a filled slot to take it back.`;
     const order = [];
     let res = null;
     map.show(view, d => {
@@ -1169,7 +1290,7 @@ const QTYPES = {
     await new Promise(resolve => {
       const draw = () => {
         slots.replaceChildren(...T.stops.map((_, i) => h('button', { class: 'slot' + (order[i] ? ' is-full' : ''), type: 'button',
-          'aria-label': order[i] ? `Stop ${i + 1}: ${P[order[i]].name}. Click to remove.` : `Stop ${i + 1}: empty`,
+          'aria-label': order[i] ? `Stop ${i + 1}: ${P[order[i]].name}. ${TAP} to remove.` : `Stop ${i + 1}: empty`,
           onclick: () => { if (order[i]) { order.splice(i, 1); draw(); } } }, order[i] ? P[order[i]].name : '')));
         chips.replaceChildren(...pool.filter(id => !order.includes(id)).map(id => h('button', { class: 'chip', type: 'button', text: P[id].name,
           onclick: () => { order.push(id); draw(); } })));
@@ -1289,7 +1410,7 @@ async function runBoss(free) {
   const chips = h('div', { class: 'chips' });
   const checkBtn = h('button', { class: 'sign purple big', type: 'button', disabled: true }, h('span', { text: 'Check my map' }));
   const title = h('h2', { text: free ? 'Build the whole state' : 'Build the map' });
-  const sub = h('p', { class: 'sub', text: 'No labels, no hints. Pick a sign, then click where it belongs. You can move a pin by picking its sign again.' });
+  const sub = h('p', { class: 'sub', text: `No labels, no hints. Pick a sign, then ${tap} where it belongs. You can move a pin by picking its sign again.` });
   const feedback = h('div', { class: 'feedback', hidden: true });
   panel().replaceChildren(
     h('p', { class: 'eyebrow' }, h('span', { text: free ? 'Whole-state test' : `Chapter ${CHAPTERS.indexOf(c) + 1} test` }),
@@ -1331,7 +1452,7 @@ async function runBoss(free) {
     if (cd && grades[id] === 0) { cd.box = 1; cd.due = today(); cd.at = Date.now(); }
   }
   const pass = total / (2 * ids.length) >= 0.7;
-  checkBtn.remove(); drawChips(); map.redraw();
+  checkBtn.remove(); drawChips(); map.home(); map.redraw();
   const hits = ids.filter(id => grades[id] === 2).length, close = ids.filter(id => grades[id] === 1).length;
   title.textContent = free ? (pass ? 'That is the state' : 'Most of the way there') : pass ? 'Chapter cleared' : 'Not quite yet';
   sub.textContent = `${hits} on target, ${close} close, ${ids.length - hits - close} off. Green is the real spot, with city limits shaded. Purple dots are yours.`;
@@ -1434,14 +1555,14 @@ function renderPlaces() {
     sugg.replaceChildren(...hits.map(g => h('button', { class: 'chip pick', type: 'button', text: g[0], title: 'Use this spot',
       onclick: () => { draft.name = nameIn.value = g[0]; draft.pt = round4(g[1]); view = viewFor([draft.pt], 0.02); refresh(); } })));
     sugg.hidden = !hits.length;
-    status.textContent = (draft.pt ? 'Pin placed. Click the map again to move it.'
-      : hits.length ? 'Pick a match to use its spot, or click the map where it is.' : 'Click the map where it is. The map zooms in after the first click so you can fine-tune.')
+    status.textContent = (draft.pt ? `Pin placed. ${TAP} the map again to move it.`
+      : hits.length ? `Pick a match to use its spot, or ${tap} the map where it is.` : `${TAP} the map where it is. The map zooms in after the first ${tap} so you can fine-tune.`)
       + (draft.kind === 'home' && myHome() ? ' Saving this replaces your current home.' : '');
     saveBtn.disabled = !(draft.pt && (name || draft.kind === 'home'));
     zoomOut.hidden = view === VIEWS.state;
     drawList();
     drawSample();
-    map.show(view, scene);
+    map.show(view, scene, true);
   }
   nameIn.addEventListener('input', () => { draft.name = nameIn.value; refresh(); });
   saveBtn.addEventListener('click', () => {
@@ -1490,8 +1611,9 @@ function streakBox() {
     h('p', { class: 'sub', text: `${s.best ? `Longest streak: ${dayCount(s.best)}. ` : ''}One missed day is forgiven. Two in a row end the streak.` }));
 }
 let remindDraw = null;
+const clockText = t => new Date(2000, 0, 1, ...t.split(':').map(Number)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 window.milepostBack = () => { if (screen !== 'home') renderHome(); };
-window.milepostNativeChanged = () => { if (remindDraw && screen === 'home') remindDraw(); };
+window.milepostNativeChanged = () => { if (remindDraw && screen === 'settings') remindDraw(); };
 function reminderBox() {
   const box = h('div', { class: 'group' });
   let sent = '';
@@ -1503,7 +1625,7 @@ function reminderBox() {
     const allow = async () => { if (!NATIVE && Notification.permission === 'default') { try { await Notification.requestPermission(); } catch { /* stays unanswered */ } } };
     box.replaceChildren(h('h3', { text: 'Daily reminder' }), check('Remind me to play', r.on, async on => { if (on) await allow(); sent = ''; set(x => { x.on = on; }); }));
     if (!r.on) { box.append(h('p', { class: 'sub', text: 'A nudge at a time you choose, so your streak and your reviews do not slip.' })); return; }
-    const at = new Date(2000, 0, 1, ...r.time.split(':').map(Number)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const at = clockText(r.time);
     const p = perm();
     const note = !r.days.length ? 'Pick at least one day.'
       : p === 'denied' ? (NATIVE ? 'Notifications are turned off for this app. Turn them on in Android settings.' : 'Notifications are blocked for this site. Allow them in your browser’s site settings.')
@@ -1539,6 +1661,7 @@ function stageMode(mode) {
   $('#map').hidden = mode !== 'map';
   $('#fog').hidden = mode !== 'fog';
   $('#tabs').hidden = screen !== 'home';
+  $('#settingsBtn').hidden = screen !== 'home' && screen !== 'settings';
   $('#tabFog').classList.toggle('is-on', mode === 'fog');
   $('#tabKnown').classList.toggle('is-on', mode === 'map');
   $('#nudge').hidden = true;
@@ -1678,6 +1801,11 @@ function renderHome() {
     h('div', { class: 'stat' }, h('b', { text: due }), h('span', { text: 'due for review' })),
     h('div', { class: 'stat' }, h('b', { text: streak() }), h('span', { text: 'day streak' }))));
   kids.push(streakBox());
+  if (canRemind()) {
+    const r = prefs.remind;
+    kids.push(h('p', { class: 'sub' }, r.on && r.days.length ? `Daily reminder at ${clockText(r.time)}. ` : 'No daily reminder set. ',
+      h('button', { class: 'linkbtn', type: 'button', text: r.on ? 'Change it' : 'Set one', onclick: () => renderSettings() })));
+  }
   kids.push(h('div', { class: 'group' }, h('h3', { text: 'My places' }),
     h('p', { class: 'sub', text: my.places.length ? myCount() + '. They are drawn in purple and worked into your questions.'
       : 'Add your home, places you have lived and hikes you have done. They show up in purple on your maps and get worked into your questions.' }),
@@ -1696,7 +1824,7 @@ function renderHome() {
     kids.push(h('div', { class: 'group' }, h('h3', { text: 'What you know' }),
       here.length ? h('div', { class: 'atlas' }, here.map(row)) : null,
       own.length ? h('details', { class: 'more' }, h('summary', { text: `Your places (${own.length})` }), h('div', { class: 'atlas' }, own.map(row))) : null,
-      earlier.length ? h('details', { class: 'more', open: !here.length }, h('summary', { text: `Earlier chapters (${earlier.length})` }), h('div', { class: 'atlas' }, earlier.map(row))) : null));
+      earlier.length ? h('details', { class: 'more' }, h('summary', { text: `Earlier chapters (${earlier.length})` }), h('div', { class: 'atlas' }, earlier.map(row))) : null));
   }
 
   kids.push(h('div', { class: 'group' }, h('h3', { text: 'The road ahead' }),
@@ -1706,12 +1834,29 @@ function renderHome() {
         h('span', { class: 'st', text: st === 'done' ? 'cleared' : st === 'now' ? 'here' : 'locked' }));
     }))));
 
+  panel().replaceChildren(...kids);
+  panel().scrollTop = 0;
+  if (stage === 'map') showKnown();
+  stageMode(stage);
+  syncNote();
+  flushRemote();
+}
+
+// Things that are set once and left alone: the reminder, syncing, and starting over.
+function renderSettings() {
+  token++;
+  screen = 'settings';
+  nextBtn = null;
+  map.onClick(null);
+  const kids = [
+    h('p', { class: 'eyebrow' }, h('span', { text: 'Settings' }), h('button', { class: 'linkbtn', type: 'button', text: 'Back to the map', onclick: () => renderHome() })),
+  ];
   if (canRemind()) kids.push(reminderBox());
   if (!inClaude && !NATIVE) {
     const box = h('div', { class: 'group' }, h('h3', { text: 'Play on more than one device' }));
     if (who) {
       box.append(h('p', { class: 'sub' }, 'Syncing as ', h('b', { text: who }), '. ', h('span', { id: 'syncState', text: syncLine() })),
-        h('div', {}, h('button', { class: 'linkbtn', type: 'button', text: 'Stop syncing on this device', onclick: () => { setName(null); renderHome(); } })));
+        h('div', {}, h('button', { class: 'linkbtn', type: 'button', text: 'Stop syncing on this device', onclick: () => { setName(null); renderSettings(); } })));
     } else {
       const input = h('input', { class: 'field', id: 'syncName', type: 'text', maxlength: 24, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', placeholder: 'your name' });
       const msg = h('p', { class: 'sub', hidden: true, role: 'alert' });
@@ -1720,7 +1865,7 @@ function renderHome() {
         const name = cleanName(input.value);
         if (name.length < 2) { msg.textContent = 'Use at least two letters or numbers.'; msg.hidden = false; return; }
         setName(name);
-        renderHome();
+        renderSettings();
         remoteSync();
       };
       box.append(h('p', { class: 'sub', text: 'Pick a name and enter it on each device, and your progress follows you. There is no password, so anyone who enters the same name shares that progress. Capitals don’t matter.' }),
@@ -1742,10 +1887,7 @@ function renderHome() {
 
   panel().replaceChildren(...kids);
   panel().scrollTop = 0;
-  if (stage === 'map') showKnown();
   stageMode(stage);
-  syncNote();
-  flushRemote();
 }
 
 function renderSummary(sess, bossJustOpened, before) {
@@ -1875,10 +2017,20 @@ async function start() {
   loadPrefs();
   if (!inClaude && !NATIVE) loadName();
   map = createMap($('#map'));
+  document.body.classList.toggle('touch', TOUCH);
+  $('#settingsBtn').addEventListener('click', () => (screen === 'settings' ? renderHome() : renderSettings()));
+  // While a name is being typed on a phone the keyboard takes half the screen, so the map gives up its share.
+  const typing = el => !!el && el.matches && el.matches('#panel input.field:not([type=time])');
+  document.addEventListener('focusin', ev => {
+    if (!typing(ev.target)) return;
+    $('.app').classList.add('typing');
+    setTimeout(() => { if (document.activeElement === ev.target) ev.target.scrollIntoView({ block: 'start' }); }, 350);
+  });
+  document.addEventListener('focusout', ev => { if (typing(ev.target)) $('.app').classList.remove('typing'); });
   $('#tabFog').addEventListener('click', () => { stage = 'fog'; stageMode('fog'); });
   $('#tabKnown').addEventListener('click', () => { stage = 'map'; showKnown(); stageMode('map'); });
   new ResizeObserver(() => { if (!$('#fog').hidden) drawFog(); }).observe($('#fog'));
-  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__milepost = { check: selfCheck, G, miles, proj, P, TRIPS, CHAPTERS, views: VIEWS, state: () => state, my: () => my, typesFor, myLines, myUnits, streakInfo, reminderPayload,
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__milepost = { check: selfCheck, map: () => map, G, miles, proj, P, TRIPS, CHAPTERS, views: VIEWS, state: () => state, my: () => my, typesFor, myLines, myUnits, streakInfo, reminderPayload,
     reload: () => { state = loadLocal() || blank(); normalize(); my = blankMy(); loadMy(); applyMy(); loadPrefs(); renderHome(); },
     show: (v, fn) => { stageMode('map'); map.show(VIEWS[v], fn); } };
   renderHome();

@@ -25,9 +25,18 @@ Progress is saved in the browser you play in. To carry it between devices, enter
 - The game is built outward from the Issaquah Highlands. If your home is there it is called "home";
   otherwise it is called by name and your own home becomes an extra reference point.
 - **Streak**: a day counts once a session or chapter test is finished. One missed day is forgiven; two in a row end it.
-- **Daily reminder** (home screen): time, days, message, skip-if-played and streak mention. In a browser it can
+- **Daily reminder** (settings, the gear in the header): time, days, message, skip-if-played and streak mention. In a browser it can
   only show while the page is open. The Android app schedules it properly through the
   `window.MilepostNative` bridge described in `app.js`.
+
+## Phones and touch
+
+- Every map zooms and slides: pinch and drag with fingers, or use the mouse wheel and the + and − buttons.
+  You can zoom in on a question's map but never out past it, so zooming does not make a question easier.
+- With a finger, a tap only places the pin. It can be moved and zoomed in on, and is scored when you press
+  Check. A mouse click still answers at once.
+- On a touch screen the game says "tap", hides the keyboard hints and makes small buttons bigger.
+- Map labels move to another side of their dot rather than run off the map or over each other.
 
 ## Android app
 
