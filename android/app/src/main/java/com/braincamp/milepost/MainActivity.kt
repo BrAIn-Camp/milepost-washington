@@ -89,7 +89,7 @@ class MainActivity : Activity() {
     private fun setBackHandling(on: Boolean) {
         if (Build.VERSION.SDK_INT < 33) { backToMap = on; return }
         if (on && backCallback == null) {
-            val cb = OnBackInvokedCallback { web.evaluateJavascript("window.milepostBack && window.milepostBack()", null) }
+            val cb = OnBackInvokedCallback { goBack() }
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb)
             backCallback = cb
         } else if (!on) {
@@ -102,8 +102,14 @@ class MainActivity : Activity() {
 
     @Deprecated("Used on Android 12 and older, which have no back-callback dispatcher.")
     override fun onBackPressed() {
-        if (backToMap) web.evaluateJavascript("window.milepostBack && window.milepostBack()", null)
+        if (backToMap) goBack()
         else @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
+    /** Back inside the game goes to its map. Back from the privacy page or a licence text goes to the game. */
+    private fun goBack() {
+        if (web.url == START) web.evaluateJavascript("window.milepostBack && window.milepostBack()", null)
+        else web.loadUrl(START)
     }
 
     /** Serves the bundled game at https://appassets.androidplatform.net/ and answers everything else with nothing. */
@@ -115,11 +121,11 @@ class MainActivity : Activity() {
                 val type = MIME[path.substringAfterLast('.', "")]
                 if (type != null && !path.contains("..")) {
                     try {
-                        return WebResourceResponse(type, "utf-8", assets.open("www/$path"))
+                        return WebResourceResponse(type, if (type.startsWith("font/")) null else "utf-8", assets.open("www/$path"))
                     } catch (e: IOException) { /* fall through to the empty answer */ }
                 }
             }
-            // The web page asks for web fonts. The app has no network access, so it falls back to the system font.
+            // Anything else gets an empty answer. The app has no network access and nothing in the game needs it.
             return WebResourceResponse("text/plain", "utf-8", 404, "Not found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
         }
 
@@ -153,6 +159,9 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun version(): String = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
+
+        @JavascriptInterface
         fun setScreen(name: String) {
             runOnUiThread { setBackHandling(name != "home") }
         }
@@ -162,6 +171,7 @@ class MainActivity : Activity() {
         const val HOST = "appassets.androidplatform.net"
         const val START = "https://$HOST/index.html"
         const val ASK_NOTIFY = 1
-        val MIME = mapOf("html" to "text/html", "js" to "text/javascript", "css" to "text/css", "json" to "application/json")
+        val MIME = mapOf("html" to "text/html", "js" to "text/javascript", "css" to "text/css", "json" to "application/json",
+            "woff2" to "font/woff2", "txt" to "text/plain")
     }
 }

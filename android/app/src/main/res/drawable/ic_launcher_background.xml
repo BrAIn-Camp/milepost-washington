@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A scrap of survey map: land, salt water on the left, a lake on the right and two red highways. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#E6EADF" android:pathData="M0,0h108v108h-108z" />
+    <path android:fillColor="#D9DFCF" android:pathData="M30,0h46c-6,22 4,40 -2,62c-4,16 2,30 -4,46h-48c8,-30 -4,-46 4,-62c8,-16 -2,-28 4,-46z" />
+    <path android:fillColor="#A9CCD8" android:pathData="M0,0h30c-6,18 4,30 -4,46c-8,16 4,32 -4,62h-22z" />
+    <path android:fillColor="#A9CCD8" android:pathData="M80,14c7,10 2,26 9,38c5,9 1,18 -4,14c-7,-10 -4,-26 -9,-38c-3,-8 0,-18 4,-14z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="6.5" android:strokeLineCap="round" android:pathData="M-4,74c30,-6 44,-12 58,-10s38,-8 58,-20" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="5" android:strokeLineCap="round" android:pathData="M66,-4c-5,30 5,74 -3,116" />
+    <path android:strokeColor="#C8342B" android:strokeWidth="2.6" android:strokeLineCap="round" android:pathData="M66,-4c-5,30 5,74 -3,116" />
+    <path android:strokeColor="#C8342B" android:strokeWidth="3.8" android:strokeLineCap="round" android:pathData="M-4,74c30,-6 44,-12 58,-10s38,-8 58,-20" />
+</vector>

@@ -1,6 +1,13 @@
 /* Milepost Washington
    Layout idea: a survey sheet on the left, a stack of highway signs on the right.
    One visual world, light only. */
+/* The four typefaces ship with the game (fonts/), so nothing is fetched from another site. All are under the
+   SIL Open Font License; the licence texts sit beside the files. */
+@font-face { font-family: "Overpass"; src: url(fonts/overpass.woff2) format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
+@font-face { font-family: "Overpass Mono"; src: url(fonts/overpass-mono.woff2) format("woff2"); font-weight: 300 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "Public Sans"; src: url(fonts/public-sans.woff2) format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
+@font-face { font-family: "Lora"; src: url(fonts/lora-italic.woff2) format("woff2"); font-weight: 400 700; font-style: italic; font-display: swap; }
+
 :root {
   color-scheme: light;
   --paper: #eef1ec;
@@ -376,3 +383,8 @@ body.touch .field { padding: 11px 12px; font-size: 16px; }
 @media (max-width: 860px) and (max-height: 640px) and (orientation: portrait) {
   .app.typing { grid-template-rows: minmax(110px, 22%) minmax(0, 1fr); }
 }
+
+/* about block in settings */
+.about .sub { font-size: 13px; margin: 0; }
+.about a { color: var(--sign); text-underline-offset: 2px; }
+body.touch .about a { display: inline-block; padding: 6px 0; }

@@ -50,7 +50,23 @@ Build a debug copy with Android Studio, or from `android/` with a recent JDK:
     ./gradlew assembleDebug
 
 The result is `android/app/build/outputs/apk/debug/app-debug.apk`. It needs Android 11 or newer.
-The app falls back to the phone's own font, because the web fonts are not bundled.
+
+For Google Play, build the release bundle:
+
+    ./gradlew bundleRelease
+
+It is signed with the upload key named in `android/keystore.properties` (`storeFile`, `storePassword`,
+`keyAlias`, `keyPassword`). That file and the key itself are never committed; without the file the bundle
+comes out unsigned. The result is `android/app/build/outputs/bundle/release/app-release.aab`.
+Raise `versionCode` in `android/app/build.gradle.kts` for every upload.
+
+`store/` holds the Play listing's icon, feature graphic and phone screenshots.
+`privacy.html` is the privacy page linked from the game's settings and from the store listing.
+
+## Typefaces
+
+Overpass, Overpass Mono, Public Sans and Lora are in `fonts/` (latin subsets, as served by Google Fonts),
+each under the SIL Open Font License; the licence texts sit beside them. Nothing is loaded from another site.
 
 ## Map data
 

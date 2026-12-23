@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
 }
@@ -9,6 +11,10 @@ abstract class SyncWeb : DefaultTask() {
     @get:PathSensitive(PathSensitivity.NAME_ONLY)
     abstract val web: ConfigurableFileCollection
 
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val fonts: ConfigurableFileCollection
+
     @get:OutputDirectory
     abstract val out: DirectoryProperty
 
@@ -19,14 +25,21 @@ abstract class SyncWeb : DefaultTask() {
     fun run() {
         files.sync {
             from(web)
+            from(fonts) { into("fonts") }
             into(out.dir("www"))
         }
     }
 }
 val syncWeb = tasks.register<SyncWeb>("syncWeb") {
     val root = rootProject.layout.projectDirectory.dir("..")
-    web.from(listOf("index.html", "app.js", "content.js", "style.css", "geo.json").map { root.file(it) })
+    web.from(listOf("index.html", "privacy.html", "app.js", "content.js", "style.css", "geo.json").map { root.file(it) })
+    fonts.from(root.dir("fonts").asFileTree)
 }
+
+// The upload key and its passwords are read from android/keystore.properties, which is never committed.
+// Without that file a release build still works but comes out unsigned.
+val keystoreFile = rootProject.file("keystore.properties")
+val keystore = Properties().apply { if (keystoreFile.exists()) keystoreFile.inputStream().use { load(it) } }
 androidComponents {
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(syncWeb, SyncWeb::out)
@@ -44,12 +57,22 @@ android {
         minSdk = 30
         targetSdk = 37
         versionCode = 1
-        versionName = "0.1"
+        versionName = "1.0"
+    }
+
+    signingConfigs {
+        if (keystoreFile.exists()) create("upload") {
+            storeFile = rootProject.file(keystore.getProperty("storeFile"))
+            storePassword = keystore.getProperty("storePassword")
+            keyAlias = keystore.getProperty("keyAlias")
+            keyPassword = keystore.getProperty("keyPassword")
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("upload")
         }
     }
     compileOptions {

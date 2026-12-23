@@ -1883,7 +1883,14 @@ function renderSettings() {
   } });
   resetBox.append(resetLink);
   kids.push(resetBox);
-  kids.push(h('p', { class: 'sub', style: 'font-size:12px', text: 'Map data: US Census Bureau, © OpenStreetMap contributors, Natural Earth.' }));
+  const version = NATIVE && NATIVE.version ? NATIVE.version() : '';
+  const face = (name, file) => h('a', { href: `fonts/OFL-${file}.txt`, text: name });
+  kids.push(h('div', { class: 'group about' }, h('h3', { text: 'About' }),
+    h('p', { class: 'sub' }, `Milepost Washington${version ? ' ' + version : ''}. Nothing you do here is collected: your progress stays ${NATIVE ? 'on this device' : who ? 'in this browser and under your sync name' : 'in this browser'}. `,
+      h('a', { href: 'privacy.html', text: 'Privacy' }), '.'),
+    h('p', { class: 'sub', text: 'Map data: US Census Bureau, © OpenStreetMap contributors, Natural Earth.' }),
+    h('p', { class: 'sub' }, 'Typefaces: ', face('Overpass', 'overpass'), ', ', face('Overpass Mono', 'overpassmono'), ', ', face('Public Sans', 'publicsans'), ' and ', face('Lora', 'lora'),
+      ', each under the SIL Open Font License.')));
 
   panel().replaceChildren(...kids);
   panel().scrollTop = 0;

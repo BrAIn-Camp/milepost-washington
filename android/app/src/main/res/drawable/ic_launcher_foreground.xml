@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The green milepost marker on its post: MILE over a 1. Kept inside the middle 66dp so no launcher shape clips it. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#0A6A4C" android:pathData="M37,26h34a4,4 0,0 1,4 4v48a4,4 0,0 1,-4 4h-34a4,4 0,0 1,-4 -4v-48a4,4 0,0 1,4 -4z" />
-    <path android:strokeColor="#FFFFFF" android:strokeWidth="2" android:pathData="M39,29.5h30a2.5,2.5 0,0 1,2.5 2.5v44a2.5,2.5 0,0 1,-2.5 2.5h-30a2.5,2.5 0,0 1,-2.5 -2.5v-44a2.5,2.5 0,0 1,2.5 -2.5z" />
-    <path android:fillColor="#FFFFFF" android:pathData="M44,35h20v4h-20z" />
-    <path android:fillColor="#FFFFFF" android:pathData="M48.5,50.5l7,-5h4v27h-6v-19.6l-5,3.4z" />
+    <path android:fillColor="#4A5752" android:pathData="M51.6,78h4.8v30h-4.8z" />
+    <path android:fillColor="#000000" android:fillAlpha="0.2" android:pathData="M40,28.6h30a4,4 0,0 1,4 4v46a4,4 0,0 1,-4 4h-30a4,4 0,0 1,-4 -4v-46a4,4 0,0 1,4 -4z" />
+    <path android:fillColor="#0A6A4C" android:pathData="M39,26h30a4,4 0,0 1,4 4v46a4,4 0,0 1,-4 4h-30a4,4 0,0 1,-4 -4v-46a4,4 0,0 1,4 -4z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="1.7" android:pathData="M40.2,28.6h27.6a2.6,2.6 0,0 1,2.6 2.6v43.6a2.6,2.6 0,0 1,-2.6 2.6h-27.6a2.6,2.6 0,0 1,-2.6 -2.6v-43.6a2.6,2.6 0,0 1,2.6 -2.6z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="1.9" android:strokeLineJoin="miter" android:pathData="M43,41.6v-7.2l3.4,4.8l3.4,-4.8v7.2M53,34.4v7.2M56.2,34.4v7.2h3.8M65.4,34.4h-3.8v7.2h3.8M61.6,38h3" />
+    <path android:fillColor="#FFFFFF" android:pathData="M47.6,52.4l8,-5.8h4.4v27.4h-6.6v-19.4l-5.8,4z" />
 </vector>
