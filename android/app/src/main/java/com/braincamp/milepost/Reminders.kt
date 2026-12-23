@@ -18,7 +18,7 @@ import java.time.ZoneId
  * The daily reminder. The game decides what it says and when (see "Daily reminder" on its home screen) and
  * hands that over as JSON each time anything changes, including after every finished session:
  *   { on, hour, minute, days (0 = Sunday), title, text, skipPlayed, lastPlayed "YYYY-MM-DD" or null,
- *     streakText, streakUntil "YYYY-MM-DD" or null }
+ *     streakText, streakLastText, streakUntil "YYYY-MM-DD" or null }
  * This object keeps the latest copy and keeps one alarm set for the next time the reminder is due.
  */
 object Reminders {
@@ -53,6 +53,18 @@ object Reminders {
         return null
     }
 
+    /**
+     * What to say about the streak on a given day. Nothing on a day already played, or once the streak has ended;
+     * "day N is waiting" the day after; and on the last day that still saves it, the line that says so.
+     */
+    fun streakLine(o: JSONObject, today: LocalDate): String? {
+        val played = date(o, "lastPlayed") ?: return null
+        val until = date(o, "streakUntil") ?: return null
+        if (!today.isAfter(played) || today.isAfter(until)) return null
+        val line = if (today == until) o.optString("streakLastText").ifBlank { o.optString("streakText") } else o.optString("streakText")
+        return line.takeIf { it.isNotBlank() }
+    }
+
     private fun alarmIntent(ctx: Context, code: Int): PendingIntent = PendingIntent.getBroadcast(ctx, code,
         Intent(ctx, ReminderReceiver::class.java).setAction(ACTION_FIRE), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
@@ -83,9 +95,7 @@ object Reminders {
         val manager = ctx.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, ctx.getString(R.string.channel_daily), NotificationManager.IMPORTANCE_DEFAULT)
             .apply { description = ctx.getString(R.string.channel_daily_about) })
-        // The streak line is only true until the streak would have ended.
-        val until = date(o, "streakUntil")
-        val streak = o.optString("streakText").takeIf { it.isNotBlank() && until != null && !today.isAfter(until) }
+        val streak = streakLine(o, today)
         val text = listOfNotNull(o.optString("text").ifBlank { "Time for today’s Milepost session." }, streak).joinToString(" ")
         val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

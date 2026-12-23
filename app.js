@@ -355,16 +355,20 @@ function createMap(host) {
     if (!frame) frame = requestAnimationFrame(() => { frame = 0; redraw(); });
   }
   function zoomBy(f) { const r = host.getBoundingClientRect(), c = [r.width / 2, r.height / 2]; zoomTo(cam.k * f, c, under(c)); }
+  // Once a touch is a slide or a pinch, the map keeps its fingers even when they leave it or their mark is redrawn.
+  function hold() { for (const id of fingers.keys()) { try { svg.setPointerCapture(id); } catch { /* that press has already ended */ } } }
   function regrab() {
     const p = [...fingers.values()];
     grab = p.length ? { k: cam.k, at: middle(p), m: under(middle(p)), d: spread(p) } : null;
   }
   svg.addEventListener('pointerdown', ev => {
     if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    // The first finger of a new touch: nothing else can still be down, whatever the list says.
+    if (ev.isPrimary) fingers.clear();
     if (!fingers.size) moved = false;
     byTouch = ev.pointerType !== 'mouse';
     fingers.set(ev.pointerId, local(ev));
-    if (fingers.size > 1) moved = true;
+    if (fingers.size > 1) { moved = true; hold(); }
     regrab();
   });
   svg.addEventListener('pointermove', ev => {
@@ -374,15 +378,18 @@ function createMap(host) {
     if (!moved) {
       if (Math.hypot(mid[0] - grab.at[0], mid[1] - grab.at[1]) < 8) return;
       moved = true;
-      try { svg.setPointerCapture(ev.pointerId); } catch { /* the press has already ended */ }
+      hold();
     }
     const k = grab.d > 0 ? grab.k * spread(p) / grab.d : cam.k;
     if (k <= 1 && cam.k <= 1) return;
     zoomTo(k, mid, grab.m);
   });
   const lift = ev => { if (fingers.delete(ev.pointerId)) regrab(); };
-  svg.addEventListener('pointerup', lift);
-  svg.addEventListener('pointercancel', lift);
+  // Zooming redraws the marks on the map. A finger resting on one of them would then send the rest of its
+  // touch to whatever is under it, which may be off the map, so the map would never hear it lift and would
+  // take every later tap for the second finger of a pinch. Lifts are heard on the whole window for that reason.
+  window.addEventListener('pointerup', lift, true);
+  window.addEventListener('pointercancel', lift, true);
   svg.addEventListener('wheel', ev => {
     ev.preventDefault();
     const p = local(ev);
@@ -501,7 +508,7 @@ async function remoteSync() {
       state = merge(state, remote) || state;
       normalize();
       const now = JSON.stringify(state);
-      if (now !== before) { saveLocal(); headerStats(); if (screen === 'home') renderHome(); }
+      if (now !== before) { saveLocal(); headerStats(); if (screen === 'home') renderHome(); else if (screen === 'progress') renderProgress(); }
       if (state.updatedAt && now !== JSON.stringify(remote)) {
         const put = await remoteSend(name, now, false);
         if (!put.ok) throw new Error('write');
@@ -557,7 +564,7 @@ async function initCloud() {
     saveLocal();
     if (state.updatedAt !== (remote ? remote.updatedAt : 0) && state.updatedAt) pushCloud();
     syncNote();
-    if (state.updatedAt !== before && screen === 'home') renderHome();
+    if (state.updatedAt !== before) { if (screen === 'home') renderHome(); else if (screen === 'progress') renderProgress(); }
   } catch { /* stay local */ }
 }
 
@@ -698,7 +705,8 @@ const myCount = () => {
    The app calls window.milepostNativeChanged() when the permission answer comes back, and
    window.milepostBack() when the player goes back from any screen but the home screen.
    json: { on, hour, minute, days (0 = Sunday), title, text, skipPlayed, lastPlayed 'YYYY-MM-DD' or null,
-           streakText, streakUntil 'YYYY-MM-DD' or null }. streakText is added only up to streakUntil.
+           streakText, streakLastText, streakUntil 'YYYY-MM-DD' or null }. A streak line is added on the days after
+           lastPlayed, up to streakUntil: streakText first, streakLastText on streakUntil itself (the last chance).
    In a browser there is nothing to schedule with, so the reminder can only show while the page is open. */
 const NATIVE = window.MilepostNative || null;
 const PREF_KEY = 'milepost-wa-prefs', REMIND_TEXT = 'Time for today’s Milepost session.';
@@ -719,13 +727,14 @@ const canRemind = () => !!NATIVE || (!inClaude && 'Notification' in window);
 const dayString = n => new Date(n * 86400000).toISOString().slice(0, 10);
 function streakNote() {
   const s = streakInfo();
-  return s.n ? (s.last ? `Play today to keep your ${s.n}-day streak.` : `Day ${s.n + 1} of your streak is waiting.`) : '';
+  return s.n && !s.played ? (s.last ? `Play today to keep your ${s.n}-day streak.` : `Day ${s.n + 1} of your streak is waiting.`) : '';
 }
 function reminderPayload() {
   const r = prefs.remind, [hour, minute] = r.time.split(':').map(Number), d = state.days, s = streakInfo();
   return { on: r.on && r.days.length > 0, hour, minute, days: r.days, title: 'Milepost Washington', text: r.text.trim() || REMIND_TEXT, skipPlayed: r.skip,
     lastPlayed: d.length ? dayString(d[d.length - 1]) : null,
-    streakText: r.streak && s.n ? `Day ${s.n + 1} of your streak is waiting.` : '', streakUntil: r.streak && s.n ? dayString(d[d.length - 1] + 2) : null };
+    streakText: r.streak && s.n ? `Day ${s.n + 1} of your streak is waiting.` : '', streakLastText: r.streak && s.n ? `Play today to keep your ${s.n}-day streak.` : '',
+    streakUntil: r.streak && s.n ? dayString(d[d.length - 1] + 2) : null };
 }
 function pushReminder() { if (NATIVE) { try { NATIVE.setReminder(JSON.stringify(reminderPayload())); } catch { /* an older app */ } } }
 const reminderBody = () => { const r = prefs.remind, extra = r.streak ? streakNote() : ''; return (r.text.trim() || REMIND_TEXT) + (extra ? ' ' + extra : ''); };
@@ -1082,7 +1091,7 @@ const QTYPES = {
     const grade = picked === q.id ? 2 : 0;
     res = { grade, verdict: grade ? 'Right' : 'Not yet',
       detail: grade ? `That is ${nm(q.id)}.` : `That is ${nm(q.id)}. ${P[picked].name} is ${G[picked] && inBox(G[picked], view.box) ? 'shown in grey' : 'somewhere else'}.`,
-      hook: grade ? null : p.hook };
+      hook: grade ? null : p.hook, see: line || lake ? null : [truth] };
     map.redraw();
     return res;
   },
@@ -1100,7 +1109,7 @@ const QTYPES = {
     const grade = ans.id === p.side ? 2 : 0;
     res = { grade, verdict: grade ? 'Right' : 'Not yet',
       detail: 'we'.includes(p.side) ? `${cap(nm(q.id))} is on the ${SIDE[p.side][0]}, ${SIDE[p.side][1]}.` : `${p.name} is at the ${SIDE[p.side][0].toLowerCase()} of the lake.`,
-      hook: grade ? null : p.hook };
+      hook: grade ? null : p.hook, see: [G[q.id]] };
     map.redraw();
     return res;
   },
@@ -1115,7 +1124,7 @@ const QTYPES = {
     const ans = await choose(els, ['north', 'mid', 'south'].map(id => ({ id, label: BAND[id] })));
     ans.mark(p.band);
     const grade = ans.id === p.band ? 2 : 0;
-    res = { grade, verdict: grade ? 'Right' : 'Not yet', detail: `${cap(nm(q.id))}: ${BAND[p.band].toLowerCase().replace('i-90', 'I-90')}.`, hook: grade ? null : p.hook };
+    res = { grade, verdict: grade ? 'Right' : 'Not yet', detail: `${cap(nm(q.id))}: ${BAND[p.band].toLowerCase().replace('i-90', 'I-90')}.`, hook: grade ? null : p.hook, see: [G[q.id]] };
     map.redraw();
     return res;
   },
@@ -1144,7 +1153,7 @@ const QTYPES = {
     const grade = diff <= 30 ? 2 : diff <= 67.5 ? 1 : 0;
     st.picked = i; st.right = Math.round(deg / 45) % 8;
     res = { grade, verdict: grade === 2 ? 'Right' : grade ? 'Close' : 'Not yet',
-      detail: `${cap(nm(q.id))} is ${fmt(miles(A, T))} mi ${dirName(deg)} of ${nm(a)}.`, hook: grade ? null : p.hook };
+      detail: `${cap(nm(q.id))} is ${fmt(miles(A, T))} mi ${dirName(deg)} of ${nm(a)}.`, hook: grade ? null : p.hook, see: [A, T] };
     map.redraw();
     return res;
   },
@@ -1166,7 +1175,7 @@ const QTYPES = {
     ans.mark(right);
     const grade = ans.id === right ? 2 : 0;
     res = { grade, verdict: grade ? 'Right' : 'Not yet',
-      detail: `${P[q.id].name} is ${fmt(dT)} mi away. ${P[c].name} is ${fmt(dC)} mi.`, hook: grade ? null : P[q.id].hook };
+      detail: `${P[q.id].name} is ${fmt(dT)} mi away. ${P[c].name} is ${fmt(dC)} mi.`, hook: grade ? null : P[q.id].hook, see: [A, G[q.id], G[c]] };
     map.redraw();
     return res;
   },
@@ -1353,6 +1362,13 @@ async function ask(item, sess) {
   const q = makeQuestion(item);
   const els = playShell(q, sess);
   const res = await QTYPES[q.type](q, els);
+  // The answer has to be in sight. If the player zoomed in somewhere else first, the map goes back out:
+  // only as far as needed where the question names the points that matter (see), all the way otherwise.
+  // Pin questions look after this themselves.
+  if (!res.quiet && q.type !== 'pin' && q.type !== 'roadpick' && map.zoom() > 1) {
+    if (res.see) map.ensure(res.see); else map.home();
+    map.redraw();
+  }
   if (q.intro) introduce(q.key);
   else applyGrade(q.key, q.type, res.grade, q.retry);
   save();
@@ -1575,7 +1591,7 @@ function renderPlaces() {
     changed();
   });
   panel().replaceChildren(
-    h('p', { class: 'eyebrow' }, h('span', { text: 'My places' }), h('button', { class: 'linkbtn', type: 'button', text: 'Back to the map', onclick: () => renderHome() })),
+    h('p', { class: 'eyebrow' }, h('span', { text: 'My places' }), h('button', { class: 'linkbtn backlink', type: 'button', text: 'Back to the map', onclick: () => renderHome() })),
     h('div', { class: 'group' }, h('h2', { text: 'Your own map' }),
       h('p', { text: 'Add where you live, places you have lived, and hikes or trips you have done. They show up in purple on your maps and get worked into your questions.' }),
       h('p', { class: 'sub', text: 'A place joins your sessions once the game reaches its part of the state. Your places stay on this device.' })),
@@ -1594,17 +1610,18 @@ function renderPlaces() {
 
 /* ================= streak and reminder boxes on the home screen ================= */
 const dayCount = n => (n === 1 ? '1 day' : n + ' days');
+const streakMsg = s => (!state.days.length ? 'Finish a session to start a streak.'
+  : s.ended ? 'Your last streak has ended. A session today starts a new one.'
+  : s.played ? `Day ${s.n} is done.${s.n > 1 && s.n >= s.best ? ' This is your longest streak.' : ''}`
+  : s.last ? `${dayCount(s.n)} so far. You missed yesterday, so play today to keep it going.`
+  : `${dayCount(s.n)} so far. Play today to make it ${s.n + 1}.`);
 function streakBox() {
   const s = streakInfo(), t = today(), cells = [];
   for (let i = 6; i >= 0; i--) {
     const on = state.days.includes(t - i);
     cells.push(h('div', { class: 'wk' + (on ? ' on' : i === 0 ? ' open' : '') }, h('span', { text: 'SMTWTFS'[new Date((t - i) * 86400000).getUTCDay()] }), h('i')));
   }
-  const msg = !state.days.length ? 'Finish a session to start a streak.'
-    : s.ended ? 'Your last streak has ended. A session today starts a new one.'
-    : s.played ? `Day ${s.n} is done.${s.n > 1 && s.n >= s.best ? ' This is your longest streak.' : ''}`
-    : s.last ? `${dayCount(s.n)} so far. You missed yesterday, so play today to keep it going.`
-    : `${dayCount(s.n)} so far. Play today to make it ${s.n + 1}.`;
+  const msg = streakMsg(s);
   return h('div', { class: 'group' }, h('h3', { text: 'Your streak' }),
     h('div', { class: 'week', role: 'img', 'aria-label': `Played ${cells.filter(c => c.classList.contains('on')).length} of the last 7 days` }, cells),
     h('p', { text: msg }),
@@ -1612,18 +1629,18 @@ function streakBox() {
 }
 let remindDraw = null;
 const clockText = t => new Date(2000, 0, 1, ...t.split(':').map(Number)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-window.milepostBack = () => { if (screen !== 'home') renderHome(); };
-window.milepostNativeChanged = () => { if (remindDraw && screen === 'settings') remindDraw(); };
+window.milepostBack = () => { if (screen === 'settings') leaveSettings(); else if (screen !== 'home') renderHome(); };
+window.milepostNativeChanged = () => { newDay(); if (remindDraw && screen === 'settings') remindDraw(); };
 function reminderBox() {
   const box = h('div', { class: 'group' });
-  let sent = '';
+  let sent = '', waiting = false;   // waiting: a test was asked for before notifications were allowed
   const perm = () => { try { return NATIVE ? NATIVE.notifyState() : Notification.permission === 'default' ? 'ask' : Notification.permission; } catch { return 'ask'; } };
   const draw = () => {
     const r = prefs.remind;
     const set = fn => { fn(r); savePrefs(); pushReminder(); draw(); };
     const check = (label, on, fn) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: on, onchange: ev => fn(ev.target.checked) }), h('span', { text: label }));
     const allow = async () => { if (!NATIVE && Notification.permission === 'default') { try { await Notification.requestPermission(); } catch { /* stays unanswered */ } } };
-    box.replaceChildren(h('h3', { text: 'Daily reminder' }), check('Remind me to play', r.on, async on => { if (on) await allow(); sent = ''; set(x => { x.on = on; }); }));
+    box.replaceChildren(h('h3', { text: 'Daily reminder' }), check('Remind me to play', r.on, async on => { if (on) await allow(); sent = ''; waiting = false; set(x => { x.on = on; }); }));
     if (!r.on) { box.append(h('p', { class: 'sub', text: 'A nudge at a time you choose, so your streak and your reviews do not slip.' })); return; }
     const at = clockText(r.time);
     const p = perm();
@@ -1632,6 +1649,9 @@ function reminderBox() {
       : NATIVE ? `You will get it at ${at} on the days you picked.`
       : p === 'ask' ? 'Your browser has not been allowed to show notifications yet. Send a test to allow it.'
       : `Set for ${at}. In a browser, the reminder can only show while this page is open in a tab.`;
+    // In the app, a test asked for without permission is sent as soon as permission arrives, from the dialog or from Android settings.
+    if (waiting && p === 'granted') { waiting = false; try { NATIVE.testReminder(JSON.stringify(reminderPayload())); sent = 'Sent.'; } catch { sent = 'The app could not send it.'; } }
+    const said = waiting ? (p === 'denied' ? 'Not sent: notifications are turned off.' : '') : sent;
     box.append(
       h('div', { class: 'frow' }, h('label', { for: 'remindTime', text: 'Time' }),
         h('input', { class: 'field narrow', id: 'remindTime', type: 'time', value: r.time, onchange: ev => { if (/^\d\d:\d\d/.test(ev.target.value)) set(x => { x.time = ev.target.value.slice(0, 5); x.fired = 0; }); } })),
@@ -1644,10 +1664,11 @@ function reminderBox() {
       check('Mention my streak', r.streak, v => set(x => { x.streak = v; })),
       h('p', { class: 'sub', text: note }),
       h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: 'Send a test now', onclick: async () => {
-        if (NATIVE) { try { NATIVE.testReminder(JSON.stringify(reminderPayload())); sent = 'Sent.'; } catch { sent = 'The app could not send it.'; } }
+        // The app shows it if it is allowed to. If not, it asks for permission where it still can, and the answer brings this box back (see waiting).
+        if (NATIVE) { try { waiting = perm() !== 'granted'; NATIVE.testReminder(JSON.stringify(reminderPayload())); sent = waiting ? '' : 'Sent.'; } catch { waiting = false; sent = 'The app could not send it.'; } }
         else { await allow(); sent = Notification.permission === 'granted' && showReminder() ? 'Sent. It reads: “' + reminderBody() + '”' : 'This browser would not show it.'; }
         draw();
-      } }), sent ? h('span', { class: 'sub', role: 'status', text: sent }) : null));
+      } }), said ? h('span', { class: 'sub', role: 'status', text: said }) : null));
   };
   remindDraw = draw;
   draw();
@@ -1655,13 +1676,24 @@ function reminderBox() {
 }
 
 /* ================= home and summary ================= */
+/* On a phone held upright the home screen is three screens with a bar underneath to move between them:
+   Learn ('home'), My places ('places') and Progress ('progress'). Anywhere wider there is one home screen
+   holding all of Learn and Progress, and no bar. The bar itself is switched by style.css (body.tabs-on). */
+const TABS = ['home', 'places', 'progress'];
+const navMq = window.matchMedia('(max-width: 600px) and (orientation: portrait)');
 let stage = 'fog';
 function stageMode(mode) {
   if (NATIVE) { try { NATIVE.setScreen(screen); } catch { /* an older app */ } }
   $('#map').hidden = mode !== 'map';
   $('#fog').hidden = mode !== 'fog';
-  $('#tabs').hidden = screen !== 'home';
-  $('#settingsBtn').hidden = screen !== 'home' && screen !== 'settings';
+  const tab = TABS.includes(screen);
+  document.body.classList.toggle('tabs-on', tab);
+  for (const b of document.querySelectorAll('#nav button')) {
+    b.classList.toggle('is-on', b.dataset.go === screen);
+    if (b.dataset.go === screen) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  }
+  $('#tabs').hidden = screen !== 'home' && screen !== 'progress';
+  $('#settingsBtn').hidden = !tab && screen !== 'settings';
   $('#tabFog').classList.toggle('is-on', mode === 'fog');
   $('#tabKnown').classList.toggle('is-on', mode === 'map');
   $('#nudge').hidden = true;
@@ -1754,51 +1786,23 @@ function headerStats() {
 }
 const itemName = key => (key[0] === 'p' ? P[key.slice(2)].name : key[0] === 'r' ? ROADS[key.slice(2)].name : null);
 
-function renderHome() {
-  token++;
-  screen = 'home';
-  nextBtn = null;
-  map.onClick(null);
+// The home screen and the streak in the header talk about today, so they are drawn again when the date changes
+// while the game is open: left on overnight, or brought back the next morning.
+let drawnOn = 0;
+function newDay() {
+  if (!map || drawnOn === today()) return;
+  drawnOn = today();
   headerStats();
-  const c = curChapter(), ci = CHAPTERS.indexOf(c);
-  const news = planNew(), due = dueKeys().length;
-  const playedToday = state.days.includes(today());
-  const ready = bossReady(c), finished = allDone();
-  const prog = chapterProgress(c);
-  const kids = [];
-  kids.push(h('p', { class: 'eyebrow' }, h('span', { text: `Chapter ${ci + 1} of ${CHAPTERS.length}` })));
-  kids.push(h('div', { class: 'group' }, h('h1', { text: finished ? 'The whole state' : c.title }),
-    h('p', { text: finished ? 'You have cleared all ten chapters. Reviews keep it fresh, a little less often each time you get something right.' : c.blurb })));
-  kids.push(h('div', { class: 'group' },
-    h('div', { class: 'meter', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(prog * 100) }, h('i', { style: `width:${Math.round(prog * 100)}%` })),
-    h('p', { class: 'sub', text: `${c.units.filter(has).length} of ${c.units.length} steps met · ${placeKeys(c).filter(k => card(k) && card(k).box >= 2).length} of ${placeKeys(c).length} places solid` })));
-
-  const heavyNew = news.filter(isHeavy).length;
-  const parts = [];
-  if (heavyNew) parts.push(`${heavyNew} new`);
-  if (due) parts.push(`${due} to review`);
-  const sessLabel = !state.sessions ? 'Start your first session' : playedToday ? 'Play another round' : 'Start today’s session';
-  const sessSub = !state.sessions ? 'About 6 minutes. It begins with a place you already know.'
-    : parts.length ? parts.join(' · ') + ' · about 6 minutes' : 'Nothing is due. This round is extra practice on your shakiest places.';
-  const cta = h('div', { class: 'group' });
-  if (ready) {
-    cta.append(h('button', { class: 'sign big purple', type: 'button', onclick: () => runBoss() },
-      h('span', {}, 'Take the chapter test', h('small', { text: 'Build the map from memory to lift the fog.' }))));
-  }
-  cta.append(h('button', { class: 'sign big' + (ready ? ' ghosty' : ''), type: 'button', onclick: runSession },
-    h('span', {}, sessLabel, h('small', { text: sessSub }))));
-  if (finished) {
-    cta.append(h('button', { class: 'sign big ghosty', type: 'button', onclick: () => runBoss(true) },
-      h('span', {}, 'Build the whole state', h('small', { text: 'Ten big places on a blank state map. Just for you; nothing rides on it.' }))));
-  }
-  if (!ready && !state.passed[c.id] && !pendingUnits(c).length) {
-    cta.append(h('p', { class: 'sub', text: 'The chapter test opens once most of this chapter’s places have been right twice.' }));
-  }
-  kids.push(cta);
-
+  pushReminder();
+  if (screen === 'home') renderHome(); else if (screen === 'progress') renderProgress();
+}
+// Everything about how far the player has come. On a wide screen it sits under the Learn part of the home screen,
+// with the way into My places among it; on a phone it is the Progress screen, and My places has its own.
+function progressParts(wide) {
+  const c = curChapter(), kids = [];
   kids.push(h('div', { class: 'stats' },
     h('div', { class: 'stat' }, h('b', { text: knownCount() }), h('span', { text: 'things you know' })),
-    h('div', { class: 'stat' }, h('b', { text: due }), h('span', { text: 'due for review' })),
+    h('div', { class: 'stat' }, h('b', { text: dueKeys().length }), h('span', { text: 'due for review' })),
     h('div', { class: 'stat' }, h('b', { text: streak() }), h('span', { text: 'day streak' }))));
   kids.push(streakBox());
   if (canRemind()) {
@@ -1806,11 +1810,12 @@ function renderHome() {
     kids.push(h('p', { class: 'sub' }, r.on && r.days.length ? `Daily reminder at ${clockText(r.time)}. ` : 'No daily reminder set. ',
       h('button', { class: 'linkbtn', type: 'button', text: r.on ? 'Change it' : 'Set one', onclick: () => renderSettings() })));
   }
-  kids.push(h('div', { class: 'group' }, h('h3', { text: 'My places' }),
-    h('p', { class: 'sub', text: my.places.length ? myCount() + '. They are drawn in purple and worked into your questions.'
-      : 'Add your home, places you have lived and hikes you have done. They show up in purple on your maps and get worked into your questions.' }),
-    h('div', {}, h('button', { class: 'btn', type: 'button', text: my.places.length ? 'Edit my places' : 'Add my places', onclick: () => renderPlaces() }))));
-
+  if (wide) {
+    kids.push(h('div', { class: 'group' }, h('h3', { text: 'My places' }),
+      h('p', { class: 'sub', text: my.places.length ? myCount() + '. They are drawn in purple and worked into your questions.'
+        : 'Add your home, places you have lived and hikes you have done. They show up in purple on your maps and get worked into your questions.' }),
+      h('div', {}, h('button', { class: 'btn', type: 'button', text: my.places.length ? 'Edit my places' : 'Add my places', onclick: () => renderPlaces() }))));
+  }
   const row = k => {
     const cd = card(k), d = cd.due - today();
     return h('div', { class: 'arow' }, h('span', { class: 'nm', text: itemName(k) }),
@@ -1826,13 +1831,75 @@ function renderHome() {
       own.length ? h('details', { class: 'more' }, h('summary', { text: `Your places (${own.length})` }), h('div', { class: 'atlas' }, own.map(row))) : null,
       earlier.length ? h('details', { class: 'more' }, h('summary', { text: `Earlier chapters (${earlier.length})` }), h('div', { class: 'atlas' }, earlier.map(row))) : null));
   }
-
   kids.push(h('div', { class: 'group' }, h('h3', { text: 'The road ahead' }),
     h('ol', { class: 'road-ahead' }, CHAPTERS.map((ch, i) => {
       const st = state.passed[ch.id] ? 'done' : i === state.ch ? 'now' : 'locked';
       return h('li', { class: st }, h('span', { class: 'n', text: i + 1 }), h('span', { text: ch.title }),
         h('span', { class: 'st', text: st === 'done' ? 'cleared' : st === 'now' ? 'here' : 'locked' }));
     }))));
+  return kids;
+}
+// The Progress screen exists only where the bar does. Anywhere else its content is part of the home screen.
+function renderProgress() {
+  if (!navMq.matches) return renderHome();
+  token++;
+  screen = 'progress';
+  drawnOn = today();
+  nextBtn = null;
+  map.onClick(null);
+  headerStats();
+  panel().replaceChildren(h('p', { class: 'eyebrow' }, h('span', { text: 'Progress' })), ...progressParts(false));
+  panel().scrollTop = 0;
+  if (stage === 'map') showKnown();
+  stageMode(stage);
+  syncNote();
+  flushRemote();
+}
+function renderHome() {
+  token++;
+  screen = 'home';
+  drawnOn = today();
+  nextBtn = null;
+  map.onClick(null);
+  headerStats();
+  const c = curChapter(), ci = CHAPTERS.indexOf(c);
+  const news = planNew(), due = dueKeys().length;
+  const playedToday = state.days.includes(today());
+  const ready = bossReady(c), finished = allDone();
+  const prog = chapterProgress(c);
+  const kids = [];
+  kids.push(h('p', { class: 'eyebrow' }, h('span', { text: `Chapter ${ci + 1} of ${CHAPTERS.length}` })));
+  kids.push(h('div', { class: 'group lead' }, h('h1', { text: finished ? 'The whole state' : c.title }),
+    h('p', { text: finished ? 'You have cleared all ten chapters. Reviews keep it fresh, a little less often each time you get something right.' : c.blurb })));
+  kids.push(h('div', { class: 'group meterbox' },
+    h('div', { class: 'meter', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(prog * 100) }, h('i', { style: `width:${Math.round(prog * 100)}%` })),
+    h('p', { class: 'sub', text: `${c.units.filter(has).length} of ${c.units.length} steps met · ${placeKeys(c).filter(k => card(k) && card(k).box >= 2).length} of ${placeKeys(c).length} places solid` })));
+
+  const heavyNew = news.filter(isHeavy).length;
+  const parts = [];
+  if (heavyNew) parts.push(`${heavyNew} new`);
+  if (due) parts.push(`${due} to review`);
+  const sessLabel = !state.sessions ? 'Start your first session' : playedToday ? 'Play another round' : 'Start today’s session';
+  const sessSub = !state.sessions ? 'About 6 minutes. It begins with a place you already know.'
+    : parts.length ? parts.join(' · ') + ' · about 6 minutes' : 'Nothing is due. This round is extra practice on your shakiest places.';
+  const cta = h('div', { class: 'group cta' });
+  if (ready) {
+    cta.append(h('button', { class: 'sign big purple', type: 'button', onclick: () => runBoss() },
+      h('span', {}, 'Take the chapter test', h('small', { text: 'Build the map from memory to lift the fog.' }))));
+  }
+  cta.append(h('button', { class: 'sign big' + (ready ? ' ghosty' : ''), type: 'button', onclick: runSession },
+    h('span', {}, sessLabel, h('small', { text: sessSub }))));
+  if (finished) {
+    cta.append(h('button', { class: 'sign big ghosty', type: 'button', onclick: () => runBoss(true) },
+      h('span', {}, 'Build the whole state', h('small', { text: 'Ten big places on a blank state map. Just for you; nothing rides on it.' }))));
+  }
+  if (!ready && !state.passed[c.id] && !pendingUnits(c).length) {
+    cta.append(h('p', { class: 'sub', text: 'The chapter test opens once most of this chapter’s places have been right twice.' }));
+  }
+  kids.push(cta);
+  // A phone shows the rest on its Progress screen, and a line about the streak here in its place.
+  kids.push(h('p', { class: 'sub only-nav', text: streakMsg(streakInfo()) }));
+  for (const el of progressParts(true)) { el.classList.add('only-wide'); kids.push(el); }
 
   panel().replaceChildren(...kids);
   panel().scrollTop = 0;
@@ -1843,13 +1910,19 @@ function renderHome() {
 }
 
 // Things that are set once and left alone: the reminder, syncing, and starting over.
+// Settings opens from the gear on any of the bar's three screens, and closes back to the one it was opened from.
+let settingsFrom = 'home';
+function leaveSettings() {
+  (navMq.matches && settingsFrom === 'progress' ? renderProgress : navMq.matches && settingsFrom === 'places' ? renderPlaces : renderHome)();
+}
 function renderSettings() {
   token++;
+  if (screen !== 'settings') settingsFrom = TABS.includes(screen) ? screen : 'home';
   screen = 'settings';
   nextBtn = null;
   map.onClick(null);
   const kids = [
-    h('p', { class: 'eyebrow' }, h('span', { text: 'Settings' }), h('button', { class: 'linkbtn', type: 'button', text: 'Back to the map', onclick: () => renderHome() })),
+    h('p', { class: 'eyebrow' }, h('span', { text: 'Settings' }), h('button', { class: 'linkbtn', type: 'button', text: navMq.matches && settingsFrom !== 'home' ? 'Back' : 'Back to the map', onclick: leaveSettings })),
   ];
   if (canRemind()) kids.push(reminderBox());
   if (!inClaude && !NATIVE) {
@@ -1921,7 +1994,7 @@ function renderSummary(sess, bossJustOpened, before) {
   kids.push(h('p', { text: 'The map now shows everything you have met so far.' }));
   if (met.length) kids.push(h('div', { class: 'group' }, h('h3', { text: 'New this session' }), h('p', { text: met.join(', ') + '.' })));
   if (shaky.length) kids.push(h('div', { class: 'group' }, h('h3', { text: 'Coming back sooner' }), h('p', { text: shaky.join(', ') + '. Missing these is how they stick.' })));
-  kids.push(h('p', { class: 'sub', text: tomorrow ? `${tomorrow} reviews are lined up for tomorrow.` : 'Nothing is lined up for tomorrow yet.' }));
+  kids.push(h('p', { class: 'sub', text: tomorrow === 1 ? '1 review is lined up for tomorrow.' : tomorrow ? `${tomorrow} reviews are lined up for tomorrow.` : 'Nothing is lined up for tomorrow yet.' }));
   const c = curChapter();
   const cta = h('div', { class: 'group' });
   if (bossReady(c)) {
@@ -2025,15 +2098,30 @@ async function start() {
   if (!inClaude && !NATIVE) loadName();
   map = createMap($('#map'));
   document.body.classList.toggle('touch', TOUCH);
-  $('#settingsBtn').addEventListener('click', () => (screen === 'settings' ? renderHome() : renderSettings()));
+  $('#settingsBtn').addEventListener('click', () => (screen === 'settings' ? leaveSettings() : renderSettings()));
   // While a name is being typed on a phone the keyboard takes half the screen, so the map gives up its share.
   const typing = el => !!el && el.matches && el.matches('#panel input.field:not([type=time])');
+  // The keyboard can be put away (the back gesture) while the field keeps the cursor, and brought back by tapping the
+  // field again, so the page's height is watched as well: tall is its height before the keyboard, up whether it has shown.
+  let tall = 0, up = false;
   document.addEventListener('focusin', ev => {
     if (!typing(ev.target)) return;
+    tall = window.innerHeight; up = false;
     $('.app').classList.add('typing');
     setTimeout(() => { if (document.activeElement === ev.target) ev.target.scrollIntoView({ block: 'start' }); }, 350);
   });
-  document.addEventListener('focusout', ev => { if (typing(ev.target)) $('.app').classList.remove('typing'); });
+  document.addEventListener('focusout', ev => { if (typing(ev.target)) { tall = 0; $('.app').classList.remove('typing'); } });
+  window.addEventListener('resize', () => {
+    if (!tall || !typing(document.activeElement)) return;
+    const shown = window.innerHeight < tall - 120;
+    if (shown) up = true;
+    $('.app').classList.toggle('typing', shown || !up);
+  });
+  for (const b of document.querySelectorAll('#nav button')) {
+    b.addEventListener('click', () => { if (b.dataset.go !== screen) ({ home: renderHome, places: renderPlaces, progress: renderProgress })[b.dataset.go](); });
+  }
+  // The bar goes away when the phone is turned on its side, and the Progress screen with it.
+  navMq.addEventListener('change', () => { if (screen === 'progress' && !navMq.matches) renderHome(); });
   $('#tabFog').addEventListener('click', () => { stage = 'fog'; stageMode('fog'); });
   $('#tabKnown').addEventListener('click', () => { stage = 'map'; showKnown(); stageMode('map'); });
   new ResizeObserver(() => { if (!$('#fog').hidden) drawFog(); }).observe($('#fog'));
@@ -2044,7 +2132,8 @@ async function start() {
   initCloud();
   remoteSync();
   pushReminder();
-  setInterval(checkReminder, 30000);
+  setInterval(() => { checkReminder(); newDay(); }, 30000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') newDay(); });
 }
 start();
 })();

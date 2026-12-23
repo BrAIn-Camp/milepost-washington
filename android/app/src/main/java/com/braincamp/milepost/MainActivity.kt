@@ -3,7 +3,8 @@ package com.braincamp.milepost
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.content.pm.PackageManager
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -56,7 +57,7 @@ class MainActivity : Activity() {
         }
         web.webViewClient = AssetClient()
         web.addJavascriptInterface(Bridge(), "MilepostNative")
-        if (savedInstanceState == null) web.loadUrl(START) else web.restoreState(savedInstanceState)
+        if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) web.loadUrl(START)
         Reminders.schedule(this)
     }
 
@@ -129,7 +130,20 @@ class MainActivity : Activity() {
             return WebResourceResponse("text/plain", "utf-8", 404, "Not found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
         }
 
-        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = request.url.host != HOST
+        /** The game's own pages stay here. A link to anywhere else, when tapped, opens in the phone's browser. */
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val url = request.url
+            if (url.host == HOST) return false
+            if (request.hasGesture() && (url.scheme == "https" || url.scheme == "http")) {
+                try { startActivity(Intent(Intent.ACTION_VIEW, url)) } catch (e: ActivityNotFoundException) { /* no browser on this phone */ }
+            }
+            return true
+        }
+
+        /** The privacy page and the licence texts cannot say which screen they are, so back is taken care of here. */
+        override fun onPageFinished(view: WebView, url: String?) {
+            if (url != null && url != START) setBackHandling(true)
+        }
     }
 
     /** window.MilepostNative. Called from the page's own thread, so anything touching views hops to the UI thread. */
