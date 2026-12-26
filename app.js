@@ -1,7 +1,7 @@
 /* Milepost Washington: game logic.
    Sections: helpers, geometry, map, saved progress, scheduling, question types, screens.
    What the game teaches lives in content.js. Map shapes and positions come from geo.json
-   (built by tools/build-data.mjs from Census, TIGER and OpenStreetMap data). */
+   (built by tools/build-data.mjs). */
 (() => {
 'use strict';
 
@@ -1961,7 +1961,7 @@ function renderSettings() {
   kids.push(h('div', { class: 'group about' }, h('h3', { text: 'About' }),
     h('p', { class: 'sub' }, `Milepost Washington${version ? ' ' + version : ''}. Nothing you do here is collected: your progress stays ${NATIVE ? 'on this device' : who ? 'in this browser and under your sync name' : 'in this browser'}. `,
       h('a', { href: 'privacy.html', text: 'Privacy' }), '.'),
-    h('p', { class: 'sub', text: 'Map data: US Census Bureau, © OpenStreetMap contributors, Natural Earth.' }),
+    h('p', { class: 'sub' }, 'Includes map data © ', h('a', { href: 'https://www.openstreetmap.org/copyright', text: 'OpenStreetMap contributors' }), '.'),
     h('p', { class: 'sub' }, 'Typefaces: ', face('Overpass', 'overpass'), ', ', face('Overpass Mono', 'overpassmono'), ', ', face('Public Sans', 'publicsans'), ' and ', face('Lora', 'lora'),
       ', each under the SIL Open Font License.')));
 

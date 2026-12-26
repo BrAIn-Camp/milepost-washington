@@ -60,7 +60,7 @@ It is signed with the upload key named in `android/keystore.properties` (`storeF
 comes out unsigned. The result is `android/app/build/outputs/bundle/release/app-release.aab`.
 Raise `versionCode` in `android/app/build.gradle.kts` for every upload.
 
-`store/` holds the Play listing's icon, feature graphic and phone screenshots.
+`store/` holds the Play listing's full description, icon, feature graphic and phone screenshots.
 `privacy.html` is the privacy page linked from the game's settings and from the store listing.
 
 ## Typefaces
@@ -70,6 +70,4 @@ each under the SIL Open Font License; the licence texts sit beside them. Nothing
 
 ## Map data
 
-- US Census Bureau: cartographic boundary files (state outlines, city limits) and TIGER/Line roads
 - © OpenStreetMap contributors (lakes, rivers, ferry routes, place and peak positions), ODbL
-- Natural Earth (British Columbia outline)
