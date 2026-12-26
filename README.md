@@ -62,6 +62,7 @@ Raise `versionCode` in `android/app/build.gradle.kts` for every upload.
 
 `store/` holds the Play listing's full description, icon, feature graphic and phone screenshots.
 `privacy.html` is the privacy page linked from the game's settings and from the store listing.
+`terms.html` is the terms of service page, on the web site only.
 
 ## Typefaces
 
